@@ -45,6 +45,9 @@ export interface MnemopiStoredMemoryRow {
 	metadata_json?: unknown;
 	valid_until?: unknown;
 	superseded_by?: unknown;
+	author_id?: unknown;
+	author_type?: unknown;
+	trust_tier?: unknown;
 }
 
 /** One retained transcript row of a session, read to restore how many user turns were retained. */
@@ -80,6 +83,8 @@ export type MnemopiBankProtocol = {
 	formatContext: RpcMethod<[results: readonly RecallResult[], format: "bullet" | "json"], string>;
 	getStats: RpcMethod<[], MemoryFacadeStats>;
 	retentionCursorRows: RpcMethod<[sessionId: string], MnemopiRetentionCursorRow[]>;
+	/** The rows the owner pinned (`mnemopi.pinnedTokenLimit`), oldest pin first. */
+	getPinned: RpcMethod<[], MnemopiStoredMemoryRow[]>;
 	setBusyTimeout: RpcMethod<[timeoutMs: number], void>;
 	/** Consolidates this session's eligible working memory, or every session's with `allSessions`. */
 	sleep: RpcMethod<[allSessions: boolean], void>;

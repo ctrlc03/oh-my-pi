@@ -11,6 +11,7 @@ import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
 import { extractTextContent } from "../../commit/utils";
 import { settings } from "../../config/settings";
 import type { PlanApprovalDetails } from "../../plan-mode/approved-plan";
+import { formatRouteLabel } from "../../routing/format";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { type AgentViewSession, isLocalAgentSession } from "../../session/agent-session-handle";
 import { compactionLabel } from "../../session/compaction/labels";
@@ -82,6 +83,7 @@ import {
 	cfgTerminalShowProgress,
 	usageItems,
 } from "../settings";
+import { CACHE_MISS_LABELS } from "../../session/cache-report";
 import type { AssistantView, InteractiveModeContext, PendingTool } from "../types";
 import { feedback, noticeFeedback } from "../view-model/chrome/status-notice";
 import { closeOpenWait, displaceableBy, joinNotify, settleOpenWait } from "../utils/displaceable";
@@ -2780,7 +2782,15 @@ export class EventController {
 			if (usage.cacheRead + usage.cacheWrite + usage.input > 0) {
 				if (cfgDisplayCacheMissMarker.get(settings)) {
 					const invalidation = detectCacheInvalidation(this.ctx.lastAssistantUsage, usage);
-					if (invalidation) streaming.cacheInvalidation.set(invalidation);
+					if (invalidation) {
+						// The ledger lives on the main session; a focused subagent's view has none.
+						const latest =
+							this.ctx.viewSession === this.ctx.session ? this.ctx.session.requestLedger.latest() : undefined;
+						const reason = latest?.startedAt === event.message.timestamp ? latest.miss?.reasons[0] : undefined;
+						streaming.cacheInvalidation.set(
+							reason ? { ...invalidation, cause: CACHE_MISS_LABELS[reason] } : invalidation,
+						);
+					}
 				}
 				this.ctx.lastAssistantUsage = usage;
 			}
@@ -2813,8 +2823,12 @@ export class EventController {
 					this.#resetReadGroup();
 					// A usage row below a waiting poll closes its displacement window: the poll stays as history.
 					this.#resolveDisplaceablePoll();
+					// The router lives on the main session; a focused subagent's view has none.
+					const route = formatRouteLabel(
+						this.ctx.viewSession === this.ctx.session ? this.ctx.session.routing?.activeTurn : undefined,
+					);
 					const summary = signal<string | undefined>(undefined);
-					presentUsageRow(this.ctx, { ...request, summary });
+					presentUsageRow(this.ctx, { ...request, route, summary });
 					this.#stepCaption = { timestamp: event.message.timestamp, summary };
 				}
 			}

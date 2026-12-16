@@ -1,4 +1,5 @@
-import * as fs from "node:fs";
+import * as fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import {
 	$which,
@@ -211,7 +212,7 @@ function applyRuntimeDefaults(servers: Record<string, ServerConfig>): Record<str
 /**
  * Check if any root marker file exists in the directory
  */
-export function hasRootMarkers(cwd: string, markers: string[]): boolean {
+export async function hasRootMarkers(cwd: string, markers: string[]): Promise<boolean> {
 	let entries: string[] | null = null;
 	for (const marker of markers) {
 		// Handle glob-like patterns (e.g., "*.cabal"). Root markers live at the
@@ -220,7 +221,9 @@ export function hasRootMarkers(cwd: string, markers: string[]): boolean {
 		if (marker.includes("*")) {
 			if (entries === null) {
 				try {
-					entries = fs.readdirSync(cwd);
+					// Asynchronous: a folder the user has not answered a privacy prompt for stalls its open, and a
+					// synchronous list here would hold the whole process behind it.
+					entries = await fs.readdir(cwd);
 				} catch {
 					entries = [];
 					logger.warn("Failed to list directory for glob root marker.", { marker, cwd });
@@ -235,7 +238,7 @@ export function hasRootMarkers(cwd: string, markers: string[]): boolean {
 			continue;
 		}
 		const filePath = path.join(cwd, marker);
-		if (fs.existsSync(filePath)) {
+		if (await pathExists(filePath)) {
 			return true;
 		}
 	}
@@ -245,8 +248,8 @@ export function hasRootMarkers(cwd: string, markers: string[]): boolean {
 /**
  * Check whether any ancestor directory of a file is an LSP project root.
  */
-export function hasRootMarkerAncestor(filePath: string, markers: string[]): boolean {
-	return markers.length > 0 && nearestRootMarkerDir(path.resolve(filePath), markers) !== null;
+export async function hasRootMarkerAncestor(filePath: string, markers: string[]): Promise<boolean> {
+	return markers.length > 0 && (await nearestRootMarkerDir(path.resolve(filePath), markers)) !== null;
 }
 
 // =============================================================================
@@ -288,23 +291,33 @@ const LOCAL_BIN_PATHS: Array<{ markers: string[]; binDir: string }> = [
 
 const WINDOWS_LOCAL_EXECUTABLE_EXTENSIONS = [".exe", ".cmd", ".bat"] as const;
 
-function resolveLocalCommand(basePath: string): string | null {
-	if (fs.existsSync(basePath)) return basePath;
+/** Whether `filePath` exists; asynchronous so a prompting or slow file system never blocks the event loop. */
+async function pathExists(filePath: string): Promise<boolean> {
+	try {
+		await fs.access(filePath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function resolveLocalCommand(basePath: string): Promise<string | null> {
+	if (await pathExists(basePath)) return basePath;
 	if (process.platform !== "win32") return null;
 
 	// Package managers write Windows launchers with executable suffixes in node_modules/.bin.
 	for (const extension of WINDOWS_LOCAL_EXECUTABLE_EXTENSIONS) {
 		const candidate = `${basePath}${extension}`;
-		if (fs.existsSync(candidate)) return candidate;
+		if (await pathExists(candidate)) return candidate;
 	}
 
 	return null;
 }
 
-function resolveCommandFromLocalRoot(command: string, cwd: string): string | null {
+async function resolveCommandFromLocalRoot(command: string, cwd: string): Promise<string | null> {
 	for (const { markers, binDir } of LOCAL_BIN_PATHS) {
-		if (!hasRootMarkers(cwd, markers)) continue;
-		const resolved = resolveLocalCommand(path.join(cwd, binDir, command));
+		if (!(await hasRootMarkers(cwd, markers))) continue;
+		const resolved = await resolveLocalCommand(path.join(cwd, binDir, command));
 		if (resolved) return resolved;
 	}
 	return null;
@@ -324,12 +337,16 @@ export interface ResolveCommandOptions extends Pick<WhichOptions, "cache" | "PAT
  * @param cwd - Working directory to search from
  * @returns Absolute path to the executable, or null if not found
  */
-export function resolveCommand(command: string, cwd: string, options?: ResolveCommandOptions): string | null {
+export async function resolveCommand(
+	command: string,
+	cwd: string,
+	options?: ResolveCommandOptions,
+): Promise<string | null> {
 	// A path-like command names one file; joining it onto a project bin dir would turn
 	// `/usr/bin/x` into `<root>/node_modules/.bin/usr/bin/x`.
 	if (!command.includes("/") && !command.includes("\\")) {
 		for (const root of options?.localRoots ?? [cwd]) {
-			const resolved = resolveCommandFromLocalRoot(command, root);
+			const resolved = await resolveCommandFromLocalRoot(command, root);
 			if (resolved) return resolved;
 		}
 	}
@@ -346,10 +363,10 @@ export function resolveCommand(command: string, cwd: string, options?: ResolveCo
  * Directory of the package that owns a resolved `tsc`/`tsgo` launcher, or null
  * when the layout is not a recognizable npm install.
  */
-function typescriptPackageDir(tscPath: string): string | null {
+async function typescriptPackageDir(tscPath: string): Promise<string | null> {
 	let realPath = tscPath;
 	try {
-		realPath = fs.realpathSync(tscPath);
+		realPath = await fs.realpath(tscPath);
 	} catch {}
 	const binDir = path.dirname(tscPath);
 	const candidates = [
@@ -361,7 +378,7 @@ function typescriptPackageDir(tscPath: string): string | null {
 		path.join(binDir, "node_modules", "typescript"),
 	];
 	for (const dir of candidates) {
-		if (fs.existsSync(path.join(dir, "package.json"))) return dir;
+		if (await pathExists(path.join(dir, "package.json"))) return dir;
 	}
 	return null;
 }
@@ -373,9 +390,10 @@ function typescriptPackageDir(tscPath: string): string | null {
  * Outside an npm layout (e.g. nixpkgs) ask the compiler for its version, run in
  * `cwd` so version-manager shims resolve the project's pinned TypeScript.
  */
-function typescriptSpeaksLsp(tscPath: string, cwd: string): boolean {
-	const packageDir = typescriptPackageDir(tscPath);
-	if (packageDir !== null) return !fs.existsSync(path.join(packageDir, "lib", "tsserver.js"));
+async function typescriptSpeaksLsp(tscPath: string, cwd: string): Promise<boolean> {
+	const packageDir = await typescriptPackageDir(tscPath);
+	if (packageDir !== null) return !(await pathExists(path.join(packageDir, "lib", "tsserver.js")));
+	if (!existsSync(tscPath)) return false; // A process spawn cannot be aborted mid-syscall; prove the path first.
 	try {
 		const { stdout } = Bun.spawnSync([tscPath, "--version"], { cwd, stderr: "ignore", timeout: 3_000 });
 		const major = /^Version (\d+)\./.exec(stdout.toString())?.[1];
@@ -390,16 +408,16 @@ function typescriptSpeaksLsp(tscPath: string, cwd: string): boolean {
  * `lib/tsserver.js`, which a TypeScript 7 workspace no longer ships, so it fails
  * at initialize there; `tsc --lsp` exits on older TypeScript.
  */
-function selectTypescriptServer(servers: Record<string, ServerConfig>, cwd: string): void {
+async function selectTypescriptServer(servers: Record<string, ServerConfig>, cwd: string): Promise<void> {
 	const native = servers["typescript-native"];
 	if (!native?.resolvedCommand) return;
-	if (typescriptSpeaksLsp(native.resolvedCommand, cwd)) {
+	if (await typescriptSpeaksLsp(native.resolvedCommand, cwd)) {
 		delete servers["typescript-language-server"];
 		return;
 	}
 	delete servers["typescript-native"];
 	const server = servers["typescript-language-server"];
-	const packageDir = typescriptPackageDir(native.resolvedCommand);
+	const packageDir = await typescriptPackageDir(native.resolvedCommand);
 	if (!server || packageDir === null) return;
 	// The choice above inspected the package behind `tsc`, but typescript-language-server
 	// loads `node_modules/typescript`. Alias layouts split the two (`typescript` →
@@ -418,7 +436,7 @@ function selectTypescriptServer(servers: Record<string, ServerConfig>, cwd: stri
 	};
 }
 
-function readMarketplaceLspConfig(root: ClaudePluginRoot): NormalizedConfig | null {
+async function readMarketplaceLspConfig(root: ClaudePluginRoot): Promise<NormalizedConfig | null> {
 	const catalogPaths = [
 		path.resolve(root.path, "..", "..", "marketplace.json"),
 		path.resolve(root.path, "..", "..", ".claude-plugin", "marketplace.json"),
@@ -426,7 +444,7 @@ function readMarketplaceLspConfig(root: ClaudePluginRoot): NormalizedConfig | nu
 
 	for (const catalogPath of catalogPaths) {
 		try {
-			const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf-8")) as unknown;
+			const catalog = JSON.parse(await fs.readFile(catalogPath, "utf-8")) as unknown;
 			if (!isRecord(catalog) || !Array.isArray(catalog.plugins)) continue;
 
 			for (const plugin of catalog.plugins) {
@@ -436,7 +454,7 @@ function readMarketplaceLspConfig(root: ClaudePluginRoot): NormalizedConfig | nu
 				if (typeof lspServers === "string") {
 					const configPath = path.resolve(root.path, lspServers);
 					if (!pathIsWithin(root.path, configPath)) return null;
-					return readConfigFile(configPath, adaptConfig);
+					return await readConfigFile(configPath, adaptConfig);
 				}
 				if (isRecord(lspServers)) {
 					return normalizeConfig({ servers: lspServers });
@@ -450,6 +468,8 @@ function readMarketplaceLspConfig(root: ClaudePluginRoot): NormalizedConfig | nu
 }
 
 function marketplaceConfigSource(root: ClaudePluginRoot): ConfigFileSource<NormalizedConfig> {
+	// `ConfigFileSource.read` is async: every config read in the chain yields instead of holding the thread behind a
+	// prompting file system.
 	return {
 		read: () => readMarketplaceLspConfig(root),
 	};
@@ -503,9 +523,6 @@ export interface LspSourcePolicy {
 /** The policy the `lsp.projectConfig` / `lsp.localBinaries` defaults yield. Callers with a session pass its operator policy. */
 export const DEFAULT_LSP_SOURCE_POLICY: Readonly<LspSourcePolicy> = { projectConfig: true, localBinaries: true };
 
-/** User-level sources only: what the idle checker falls back to when no session loaded a config for a cwd. */
-const USER_ONLY_SOURCE_POLICY: Readonly<LspSourcePolicy> = { projectConfig: false, localBinaries: false };
-
 /**
  * Lookup roots for project-local binaries (none when the policy forbids them), searching PATH
  * fresh: a config loads once per cwd, and `reload *` must see a server installed since.
@@ -514,7 +531,7 @@ function localRootsFor(policy: LspSourcePolicy, roots: readonly string[]): Resol
 	return { localRoots: policy.localBinaries ? roots : [], cache: WhichCachePolicy.Fresh };
 }
 
-export function loadConfig(cwd: string, policy: LspSourcePolicy = DEFAULT_LSP_SOURCE_POLICY): LspConfig {
+export async function loadConfig(cwd: string, policy: LspSourcePolicy = DEFAULT_LSP_SOURCE_POLICY): Promise<LspConfig> {
 	let mergedServers = coerceServerConfigs(DEFAULTS);
 
 	const configSources = configFileSources("lsp", cwd, adaptConfig, {
@@ -524,7 +541,7 @@ export function loadConfig(cwd: string, policy: LspSourcePolicy = DEFAULT_LSP_SO
 
 	let idleTimeoutMs: number = DEFAULT_IDLE_TIMEOUT_MS;
 	for (const source of configSources) {
-		const parsed = source.read();
+		const parsed = await source.read();
 		if (!parsed) continue;
 		mergedServers = mergeServers(mergedServers, parsed.servers);
 		if (parsed.idleTimeoutMs !== undefined) {
@@ -540,18 +557,18 @@ export function loadConfig(cwd: string, policy: LspSourcePolicy = DEFAULT_LSP_SO
 	for (const name in candidates) {
 		const config = candidates[name];
 		if (config.disabled) continue;
-		if (!hasRootMarkers(cwd, config.rootMarkers)) {
+		if (!(await hasRootMarkers(cwd, config.rootMarkers))) {
 			if (config.rootMarkers.length > 0) nested[name] = config;
 			continue;
 		}
-		const resolved = resolveCommand(config.command, cwd, localRootsFor(policy, [cwd]));
+		const resolved = await resolveCommand(config.command, cwd, localRootsFor(policy, [cwd]));
 		if (!resolved) {
 			unresolved[name] = config;
 			continue;
 		}
 		servers[name] = { ...config, resolvedCommand: resolved };
 	}
-	selectTypescriptServer(servers, cwd);
+	await selectTypescriptServer(servers, cwd);
 
 	return {
 		servers,
@@ -572,10 +589,10 @@ function isInside(filePath: string, cwd: string): boolean {
  * `markers`, or null when none does. The session cwd and its ancestors count: a marker
  * created there after the config loaded, or above a cwd that is a project subdirectory.
  */
-function nearestRootMarkerDir(filePath: string, markers: string[]): string | null {
+async function nearestRootMarkerDir(filePath: string, markers: string[]): Promise<string | null> {
 	let dir = path.dirname(filePath);
 	while (true) {
-		if (hasRootMarkers(dir, markers)) return dir;
+		if (await hasRootMarkers(dir, markers)) return dir;
 		const parent = path.dirname(dir);
 		if (parent === dir) return null;
 		dir = parent;
@@ -586,18 +603,18 @@ function nearestRootMarkerDir(filePath: string, markers: string[]): string | nul
  * Enable the nested servers that claim `filePath`, a file inside the session cwd, and have a
  * root marker above it, resolving their binary from the nearer of that project and the cwd first.
  */
-function activateNestedServers(config: LspConfig, filePath: string): void {
+async function activateNestedServers(config: LspConfig, filePath: string): Promise<void> {
 	const nested = config.nested;
 	if (!nested || !isInside(filePath, nested.cwd)) return;
 	const activated: Record<string, ServerConfig> = {};
 	let projectDir: string | undefined;
 	for (const [name, serverConfig] of Object.entries(nested.servers)) {
 		if (!serverHandlesFile(serverConfig, filePath)) continue;
-		const markerDir = nearestRootMarkerDir(filePath, serverConfig.rootMarkers);
+		const markerDir = await nearestRootMarkerDir(filePath, serverConfig.rootMarkers);
 		if (!markerDir) continue;
 		delete nested.servers[name];
 		const localRoots = isInside(markerDir, nested.cwd) ? [markerDir, nested.cwd] : [nested.cwd, markerDir];
-		const resolved = resolveCommand(
+		const resolved = await resolveCommand(
 			serverConfig.command,
 			nested.cwd,
 			localRootsFor(config.policy ?? DEFAULT_LSP_SOURCE_POLICY, localRoots),
@@ -610,7 +627,7 @@ function activateNestedServers(config: LspConfig, filePath: string): void {
 		projectDir ??= markerDir;
 	}
 	if (projectDir === undefined) return;
-	selectTypescriptServer(activated, projectDir);
+	await selectTypescriptServer(activated, projectDir);
 	Object.assign(config.servers, activated);
 }
 
@@ -618,7 +635,7 @@ function activateNestedServers(config: LspConfig, filePath: string): void {
  * The servers of the project at `markerDir`, outside the session cwd, resolved from PATH on first
  * use by `name` (whose marker the directory holds), and again once a marker for `name` appears there.
  */
-function projectServers(nested: NestedServers, markerDir: string, name: string): ProjectServers {
+async function projectServers(nested: NestedServers, markerDir: string, name: string): Promise<ProjectServers> {
 	const cached = nested.external.get(markerDir);
 	if (cached?.considered.has(name)) return cached;
 	const servers: Record<string, ServerConfig> = {};
@@ -626,17 +643,17 @@ function projectServers(nested: NestedServers, markerDir: string, name: string):
 	const considered = new Set<string>();
 	for (const candidate in nested.candidates) {
 		const serverConfig = nested.candidates[candidate];
-		if (!hasRootMarkers(markerDir, serverConfig.rootMarkers)) continue;
+		if (!(await hasRootMarkers(markerDir, serverConfig.rootMarkers))) continue;
 		considered.add(candidate);
 		// No local roots: `.venv/bin` or `node_modules/.bin` of an arbitrary directory never runs.
-		const resolved = resolveCommand(serverConfig.command, markerDir, {
+		const resolved = await resolveCommand(serverConfig.command, markerDir, {
 			localRoots: [],
 			cache: WhichCachePolicy.Fresh,
 		});
 		if (resolved) servers[candidate] = { ...serverConfig, resolvedCommand: resolved };
 		else unresolved[candidate] = serverConfig;
 	}
-	selectTypescriptServer(servers, markerDir);
+	await selectTypescriptServer(servers, markerDir);
 	const project = { servers, unresolved, considered };
 	nested.external.set(markerDir, project);
 	return project;
@@ -646,15 +663,18 @@ function projectServers(nested: NestedServers, markerDir: string, name: string):
  * For a file outside the session cwd, each nested server that claims it with the project its
  * nearest root marker names (null when no directory above the file holds one). Empty for files inside the cwd.
  */
-function externalProjects(config: LspConfig, filePath: string): Array<[string, ServerConfig, ProjectServers | null]> {
+async function externalProjects(
+	config: LspConfig,
+	filePath: string,
+): Promise<Array<[string, ServerConfig, ProjectServers | null]>> {
 	const nested = config.nested;
 	if (!nested || isInside(filePath, nested.cwd)) return [];
 	const projects: Array<[string, ServerConfig, ProjectServers | null]> = [];
 	for (const name in nested.candidates) {
 		const serverConfig = nested.candidates[name];
 		if (!serverHandlesFile(serverConfig, filePath)) continue;
-		const markerDir = nearestRootMarkerDir(filePath, serverConfig.rootMarkers);
-		projects.push([name, serverConfig, markerDir === null ? null : projectServers(nested, markerDir, name)]);
+		const markerDir = await nearestRootMarkerDir(filePath, serverConfig.rootMarkers);
+		projects.push([name, serverConfig, markerDir === null ? null : await projectServers(nested, markerDir, name)]);
 	}
 	return projects;
 }
@@ -685,29 +705,46 @@ function policyKey(policy: LspSourcePolicy): string {
  */
 export const configCache = new Map<string, Map<string, LspConfig>>();
 
+/** Loads in flight per cwd and policy, so concurrent first callers share one directory walk instead of stacking reads. */
+const pendingConfigLoads = new Map<string, Promise<LspConfig>>();
+
 /** The cached config for `cwd` under `policy` (the calling session's `cfgOperatorLspSources`). */
-export function getConfig(cwd: string, policy: LspSourcePolicy = DEFAULT_LSP_SOURCE_POLICY): LspConfig {
-	let byPolicy = configCache.get(cwd);
-	if (!byPolicy) {
-		byPolicy = new Map();
-		configCache.set(cwd, byPolicy);
-	}
+export function getConfig(cwd: string, policy: LspSourcePolicy = DEFAULT_LSP_SOURCE_POLICY): Promise<LspConfig> {
 	const key = policyKey(policy);
-	let config = byPolicy.get(key);
-	if (!config) {
-		config = loadConfig(cwd, policy);
-		byPolicy.set(key, config);
-	}
-	return config;
+	const cached = configCache.get(cwd)?.get(key);
+	if (cached) return Promise.resolve(cached);
+	const pendingKey = `${cwd}\0${key}`;
+	const pending = pendingConfigLoads.get(pendingKey);
+	if (pending) return pending;
+	const load = loadConfig(cwd, policy).then(
+		config => {
+			pendingConfigLoads.delete(pendingKey);
+			let byPolicy = configCache.get(cwd);
+			if (!byPolicy) {
+				byPolicy = new Map();
+				configCache.set(cwd, byPolicy);
+			}
+			byPolicy.set(key, config);
+			return config;
+		},
+		err => {
+			pendingConfigLoads.delete(pendingKey);
+			throw err;
+		},
+	);
+	pendingConfigLoads.set(pendingKey, load);
+	return load;
 }
 
 /**
  * Idle timeout for clients rooted at `cwd`. Clients are shared across sessions, so this takes the
- * shortest positive timeout any session's loaded config set; with none loaded, user-level config decides.
+ * shortest positive timeout any session's loaded config set. The idle checker is a background path: it
+ * reads only configuration `getConfig` already loaded and never touches the file system, so a folder
+ * whose privacy prompt is still unanswered can never be reached from here. With none loaded, the default applies.
  */
 export function getIdleTimeoutMs(cwd: string): number | undefined {
 	const byPolicy = configCache.get(cwd);
-	if (!byPolicy || byPolicy.size === 0) return getConfig(cwd, USER_ONLY_SOURCE_POLICY).idleTimeoutMs;
+	if (!byPolicy || byPolicy.size === 0) return DEFAULT_IDLE_TIMEOUT_MS;
 	let shortest: number | undefined;
 	let fallback: number | undefined;
 	for (const config of byPolicy.values()) {
@@ -729,15 +766,15 @@ export function getIdleTimeoutMs(cwd: string): number | undefined {
  * Find all servers that can handle a file (absolute, or relative to the session cwd) based on
  * extension. Returns servers sorted with primary (non-linter) servers first.
  */
-export function getServersForFile(config: LspConfig, file: string): Array<[string, ServerConfig]> {
+export async function getServersForFile(config: LspConfig, file: string): Promise<Array<[string, ServerConfig]>> {
 	const filePath = path.resolve(config.nested?.cwd ?? "", file);
-	activateNestedServers(config, filePath);
+	await activateNestedServers(config, filePath);
 	const matches = new Map<string, ServerConfig>();
 	for (const [name, serverConfig] of Object.entries(config.servers)) {
 		if (serverHandlesFile(serverConfig, filePath)) matches.set(name, serverConfig);
 	}
 	// A file outside the cwd is served by its own project's servers, never another project's.
-	for (const [name, , project] of externalProjects(config, filePath)) {
+	for (const [name, , project] of await externalProjects(config, filePath)) {
 		const server = project?.servers[name];
 		if (server) matches.set(name, server);
 	}
@@ -754,7 +791,7 @@ export function getServersForFile(config: LspConfig, file: string): Array<[strin
  * Why no server handles `filePath`: each server that claims its file type and
  * what it lacks (a binary on PATH, or a root marker above the file).
  */
-export function describeMissingServers(config: LspConfig, file: string): string {
+export async function describeMissingServers(config: LspConfig, file: string): Promise<string> {
 	const filePath = path.resolve(config.nested?.cwd ?? "", file);
 	const ext = path.extname(filePath) || path.basename(filePath);
 	const reasons: string[] = [];
@@ -772,7 +809,7 @@ export function describeMissingServers(config: LspConfig, file: string): string 
 			if (serverHandlesFile(serverConfig, filePath)) reasons.push(missingMarker(name, serverConfig));
 		}
 	}
-	for (const [name, serverConfig, project] of externalProjects(config, filePath)) {
+	for (const [name, serverConfig, project] of await externalProjects(config, filePath)) {
 		if (!project) reasons.push(missingMarker(name, serverConfig));
 		else if (project.unresolved[name]) reasons.push(`${name}: \`${serverConfig.command}\` not found on PATH`);
 	}
@@ -784,7 +821,26 @@ export function describeMissingServers(config: LspConfig, file: string): string 
  * Find the primary server for a file (prefers type-checkers over linters).
  * Used for operations like definition, hover, references that need type intelligence.
  */
-export function getServerForFile(config: LspConfig, filePath: string): [string, ServerConfig] | null {
-	const servers = getServersForFile(config, filePath);
+export async function getServerForFile(config: LspConfig, filePath: string): Promise<[string, ServerConfig] | null> {
+	const servers = await getServersForFile(config, filePath);
 	return servers.length > 0 ? servers[0] : null;
+}
+
+/**
+ * The primary server for a file, resolved from the cached configuration for `cwd`. The probe reads the file system and
+ * must run somewhere — a caller's signal would only abandon a read that is already under way — so it uses a short
+ * wall-clock ceiling: a folder the user has not answered a privacy prompt for holds at most this long, and the answer
+ * is simply that no server matched.
+ */
+export async function resolveServerForFileByPath(
+	cwd: string,
+	filePath: string,
+	timeoutMs = 2_000,
+	policy: LspSourcePolicy = DEFAULT_LSP_SOURCE_POLICY,
+): Promise<[string, ServerConfig] | null> {
+	const config = await Promise.race([
+		getConfig(cwd, policy),
+		new Promise<LspConfig>(resolve => setTimeout(() => resolve({ servers: {} }), timeoutMs)),
+	]);
+	return getServerForFile(config, filePath);
 }

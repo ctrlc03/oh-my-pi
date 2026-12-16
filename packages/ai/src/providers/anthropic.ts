@@ -87,11 +87,14 @@ import { createAbortSourceTracker } from "../utils/abort";
 import {
 	clearStreamingPartialJson,
 	copyPerCallContextMessage,
+	type CacheBoundaryCarrier,
 	type ConversationalUserCarrier,
+	hasCacheBoundary,
 	isConversationalUser,
 	isDemotedThinking,
 	isPerCallContextMessage,
 	isSyntheticUser,
+	kCacheBoundary,
 	kConversationalUser,
 	kStreamingBlockIndex,
 	kStreamingLastParseLen,
@@ -589,7 +592,9 @@ function convertContentBlocks(
 			const text = block.text.toWellFormed();
 			if (text.trim().length === 0) continue;
 			sawText = true;
-			blocks.push({ type: "text", text });
+			const wire: { type: "text"; text: string } & CacheBoundaryCarrier = { type: "text", text };
+			if (block.cacheBoundary) wire[kCacheBoundary] = true;
+			blocks.push(wire);
 			continue;
 		}
 		if (!supportsImages) {
@@ -3516,8 +3521,34 @@ const ANTHROPIC_MAX_BREAKPOINTS = 4;
 const ANTHROPIC_DECIMATION_INTERVAL = 15;
 
 /**
+ * Gives each text block that asked for a mark ({@link TextContent.cacheBoundary}) its `cache_control`, up to
+ * `budget`, and returns how many it placed. They count against the four breakpoints of the request, so the rolling
+ * marks that follow take what is left.
+ */
+function applyCacheBoundaries(
+	params: MessageCreateParamsStreaming,
+	cacheControl: AnthropicCacheControl,
+	budget: number,
+): number {
+	let placed = 0;
+	for (const message of params.messages) {
+		if (!Array.isArray(message.content)) continue;
+		for (let index = 0; index < message.content.length && placed < budget; index++) {
+			const block = message.content[index];
+			if (!hasCacheBoundary(block) || block.type !== "text") continue;
+			if (block.cache_control == null) {
+				message.content[index] = { ...block, cache_control: { ...cacheControl } };
+			}
+			placed++;
+		}
+	}
+	return placed;
+}
+
+/**
  * Spend the breakpoints the head left on the message tail: newest message, every
  * 15th conversational turn, the newest before a per-call/turn-scoped mark, then the second-newest.
+ * Text blocks that asked for an explicit mark take their breakpoints first.
  */
 function applyPromptCaching(params: MessageCreateParamsStreaming, cacheControl?: AnthropicCacheControl): void {
 	if (!cacheControl) return;
@@ -3528,7 +3559,12 @@ function applyPromptCaching(params: MessageCreateParamsStreaming, cacheControl?:
 	for (const tool of Array.isArray(params.tools) ? params.tools : []) {
 		if (tool?.cache_control != null) headBreakpoints++;
 	}
-	const messageBudget = Math.max(0, ANTHROPIC_MAX_BREAKPOINTS - headBreakpoints);
+	const explicitMarks = applyCacheBoundaries(
+		params,
+		cacheControl,
+		Math.max(0, ANTHROPIC_MAX_BREAKPOINTS - headBreakpoints),
+	);
+	const messageBudget = Math.max(0, ANTHROPIC_MAX_BREAKPOINTS - headBreakpoints - explicitMarks);
 	if (messageBudget <= 0 || params.messages.length === 0) return;
 	// The `Continue.` pad after a trailing assistant is absent from the next
 	// turn, so the rolling window anchors on the real assistant before it.

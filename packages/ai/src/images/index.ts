@@ -1,5 +1,6 @@
 import { type Api, IMAGE_GENERATION_APIS, type ImageGenerationApi, type Model } from "@oh-my-pi/pi-catalog/types";
 import * as AIError from "../error";
+import { assertProviderAllowedInPrivateMode } from "../private-mode";
 import { getProviderHooks } from "../provider-hooks";
 import { assertProviderEnabled } from "../registry/oauth";
 import { isFactoryDroidModel } from "../providers/factory-droid";
@@ -34,6 +35,7 @@ export async function generateImage(
 ): Promise<ImageGenerationResult> {
 	// A provider turned off in its auth rules is never called, even with a key passed in directly.
 	assertProviderEnabled(model.provider);
+	assertProviderAllowedInPrivateMode(model.provider);
 	const hooks = getProviderHooks(model.provider);
 	if (hooks?.generateImage) return hooks.generateImage(model, request, options);
 	if (isFactoryDroidModel(model)) return generateFactoryDroidImage(model, request, options);

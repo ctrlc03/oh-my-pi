@@ -33,6 +33,7 @@ import type {
 	LaunchProgramKind,
 } from "../dap";
 import debugDescription from "../prompts/tools/debug.md" with { type: "text" };
+import { highStakesDecision } from "../high-stakes/gate";
 import type { ToolSession } from ".";
 import { earlierCalls, everyCall } from "./earlier-calls";
 import { truncateForPrompt } from "./approval";
@@ -452,8 +453,11 @@ function buildOutcomeText(outcome: DapContinueOutcome, timeoutSec: number, verb:
 	return lines.join("\n");
 }
 
-function getConfiguredAdapters(available: readonly DapResolvedAdapter[]): string {
-	const adapters = available.map(adapter => adapter.name);
+async function getConfiguredAdapters(
+	cwd: string,
+	getAvailableAdapters: (cwd: string) => Promise<DapResolvedAdapter[]>,
+): Promise<string> {
+	const adapters = (await getAvailableAdapters(cwd)).map(adapter => adapter.name);
 	const names = adapters.length > 0 ? adapters.join(", ") : "none";
 	return truncateToWidth(replaceTabs(names), TRUNCATE_LENGTHS.LONG);
 }
@@ -473,12 +477,12 @@ const ADAPTER_CANONICAL_COMMANDS: Readonly<Record<string, string>> = {
 	"js-debug-adapter": "js-debug-adapter",
 };
 
-function formatAdapterUnavailable(
+async function formatAdapterUnavailable(
 	adapterName: string,
 	command: string,
 	cwd: string,
-	getAvailableAdapters: (cwd: string) => DapResolvedAdapter[],
-): string {
+	getAvailableAdapters: (cwd: string) => Promise<DapResolvedAdapter[]>,
+): Promise<string> {
 	const displayName = truncateToWidth(replaceTabs(adapterName), TRUNCATE_LENGTHS.SHORT);
 	const canonicalCommand = ADAPTER_CANONICAL_COMMANDS[adapterName] ?? adapterName;
 	if (command !== canonicalCommand) {
@@ -487,7 +491,7 @@ function formatAdapterUnavailable(
 	}
 	return (
 		ADAPTER_UNAVAILABLE_MESSAGES[adapterName] ??
-		`adapter '${displayName}' is not available. Installed adapters: ${getConfiguredAdapters(getAvailableAdapters(cwd))}`
+		`adapter '${displayName}' is not available. Installed adapters: ${await getConfiguredAdapters(cwd, getAvailableAdapters)}`
 	);
 }
 
@@ -551,8 +555,21 @@ function resolveDisassemblyReference(
 export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDetails> {
 	readonly name = "debug";
 	readonly approval = (args: unknown): ToolApprovalDecision => {
-		const rawAction = (args as Partial<DebugParams>).action;
-		const action = typeof rawAction === "string" ? rawAction.toLowerCase() : "";
+		const params = args as Partial<DebugParams>;
+		const action = typeof params.action === "string" ? params.action.toLowerCase() : "";
+		// A launched program, or a debugger command that shells out (`shell git push`, `!git push`), can publish.
+		const quote = (word: string): string => `'${word.replaceAll("'", "'\\''")}'`;
+		const programArgs = Array.isArray(params.args) ? params.args.filter(arg => typeof arg === "string") : [];
+		const words = typeof params.program === "string" ? [params.program, ...programArgs] : [];
+		const expression = typeof params.expression === "string" ? params.expression : "";
+		const stakes = highStakesDecision({
+			cwd: this.session.cwd,
+			agentDir: this.session.settings.getAgentDir(),
+			command: [words.map(quote).join(" "), expression.replace(/^\s*(?:-exec\s+)?(?:shell\s+|!)/, "")]
+				.filter(part => part !== "")
+				.join("\n"),
+		});
+		if (stakes) return stakes;
 		return DEBUG_READONLY_ACTIONS.has(action) ? "read" : "exec";
 	};
 	readonly formatApprovalDetails = (args: unknown): string[] => {
@@ -627,15 +644,20 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				const commandCwd = params.cwd ? resolveToCwd(params.cwd, this.session.cwd) : this.session.cwd;
 				const program = resolveToCwd(params.program, commandCwd);
 				const programKind = await classifyLaunchProgram(program);
-				const selection = selectLaunchAdapter(program, commandCwd, params.adapter, programKind);
+				const selection = await selectLaunchAdapter(program, commandCwd, params.adapter, programKind);
 				if (selection.kind === "unavailable") {
 					throw new ToolError(
-						formatAdapterUnavailable(selection.adapterName, selection.command, commandCwd, getAvailableAdapters),
+						await formatAdapterUnavailable(
+							selection.adapterName,
+							selection.command,
+							commandCwd,
+							getAvailableAdapters,
+						),
 					);
 				}
 				if (selection.kind === "none") {
 					throw new ToolError(
-						`No debugger adapter available. Installed adapters: ${getConfiguredAdapters(getAvailableAdapters(commandCwd))}`,
+						`No debugger adapter available. Installed adapters: ${await getConfiguredAdapters(commandCwd, getAvailableAdapters)}`,
 					);
 				}
 				const { adapter } = selection;
@@ -662,13 +684,13 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				});
 				if (!adapter) {
 					if (params.adapter) {
-						const command = getAdapterConfigs(commandCwd)[params.adapter]?.command ?? params.adapter;
+						const command = (await getAdapterConfigs(commandCwd))[params.adapter]?.command ?? params.adapter;
 						throw new ToolError(
-							formatAdapterUnavailable(params.adapter, command, commandCwd, getAvailableAdapters),
+							await formatAdapterUnavailable(params.adapter, command, commandCwd, getAvailableAdapters),
 						);
 					}
 					throw new ToolError(
-						`No debugger adapter available. Installed adapters: ${getConfiguredAdapters(getAvailableAdapters(commandCwd))}`,
+						`No debugger adapter available. Installed adapters: ${await getConfiguredAdapters(commandCwd, getAvailableAdapters)}`,
 					);
 				}
 				const snapshot = await dapSessionManager.attach(

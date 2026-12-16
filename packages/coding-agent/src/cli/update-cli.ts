@@ -34,15 +34,20 @@ import {
 	unsupportedProxyMessage,
 	withTimeoutSignal,
 } from "../utils/fetch-timeout";
+import { BUILD_TAG, IS_FORK_BUILD, RELEASE_REPO } from "../build-identity";
 import {
 	BUILD_DOWNLOAD_TIMEOUT_MS,
 	type BuildAnswer,
 	type BuildPatch,
+	currentBuildHost,
 	downloadBuildFile,
 	type Fetch,
 	fetchBuild,
+	OMP_BUILD,
 	type UpdateChannel,
 } from "./build-service";
+import { compareForkTags, type ForkBuild, fetchLatestForkBuild, forkInstallerHint } from "./fork-release";
+import { refreshCompanionAgent } from "./companion-agent";
 import { isSourceCheckout, managedInstallName } from "./managed-install";
 import {
 	DEFAULT_NPM_REGISTRY,
@@ -296,6 +301,21 @@ function tryRealpath(p: string): string | undefined {
 		return fs.realpathSync.native(p);
 	} catch {
 		return undefined;
+	}
+}
+
+/**
+ * Root of the git checkout the PATH `omp` runs from, when it is a script in one (a `bun link` of
+ * `src/cli.ts`); undefined for a native binary, a package-manager install or a path outside git.
+ * Such an omp updates through git: replacing its script with a release binary would break the checkout.
+ */
+async function sourceCheckoutOf(ompPath: string): Promise<string | undefined> {
+	const real = tryRealpath(ompPath);
+	if (real === undefined || real.split(path.sep).includes("node_modules")) return undefined;
+	if (await isNativeExecutable(real)) return undefined;
+	for (let dir = path.dirname(real); ; dir = path.dirname(dir)) {
+		if (fs.existsSync(path.join(dir, ".git"))) return dir;
+		if (path.dirname(dir) === dir) return undefined;
 	}
 }
 
@@ -1090,11 +1110,26 @@ export async function syncRelayAfterVerifiedUpdate(launcher: string | undefined)
 	}
 }
 
+/** Re-register the companion's LaunchAgent when it runs the replaced binary, and say so (see {@link refreshCompanionAgent}). */
+async function refreshCompanionAfterVerifiedUpdate(launcher: string | undefined): Promise<void> {
+	if (!launcher) return;
+	const refresh = await refreshCompanionAgent(launcher);
+	if (refresh.kind === "restarted") console.log(chalk.dim("Restarted the companion so it runs the new version"));
+	else if (refresh.kind === "scheduled") {
+		console.log(chalk.dim("The companion restarts in a few seconds to run the new version"));
+	} else if (refresh.kind === "failed") {
+		console.log(
+			chalk.yellow(`Could not restart the companion (${refresh.error}); run: ${APP_NAME} companion --install`),
+		);
+	}
+}
+
 /** Report verification and publish assets only when the requested installed version was confirmed. */
 async function finishVerifiedUpdate(result: InstalledVersionVerification, expectedVersion: string): Promise<void> {
 	if (result.ok) {
 		printVerifiedVersion(expectedVersion, result.path);
 		await syncRelayAfterVerifiedUpdate(result.path);
+		await refreshCompanionAfterVerifiedUpdate(result.path);
 		return;
 	}
 	console.log(chalk.yellow(`\nWarning: ${formatVerificationFailure(result, expectedVersion)}`));
@@ -2187,6 +2222,7 @@ export async function updateViaShimTakeover(
  * a user recovering from a binary-only release straight back through bun.
  */
 function installerHint(): string {
+	if (IS_FORK_BUILD) return forkInstallerHint(RELEASE_REPO);
 	return process.platform === "win32"
 		? "& ([scriptblock]::Create((irm https://omp.sh/install.ps1))) -Binary"
 		: "curl -fsSL https://omp.sh/install | sh -s -- --binary";
@@ -2269,11 +2305,18 @@ function acquireInstallLock(): FileLockHandle {
  * channel switch asks for it. `--force` reinstalls the running version but never
  * moves to an older one: an update server offering one is either stale or
  * replaying an old (validly signed) release; only a channel switch downgrades.
+ * `offer` overrides the comparison and the printed name for releases that are not
+ * ordered by version alone (fork release tags).
  */
-function announceOffer(version: string, request: UpdateRequest): boolean {
-	const comparison = compareVersions(version, VERSION);
+function announceOffer(
+	version: string,
+	request: UpdateRequest,
+	offer: { comparison?: number; label?: string } = {},
+): boolean {
+	const comparison = offer.comparison ?? compareVersions(version, VERSION);
+	const label = offer.label ?? version;
 	if (comparison < 0 && request.force && !request.isChannelSwitch) {
-		console.log(chalk.yellow(`Not downgrading to ${version}: the running ${VERSION} is newer`));
+		console.log(chalk.yellow(`Not downgrading to ${label}: the running ${VERSION} is newer`));
 		return false;
 	}
 	if (comparison <= 0 && !request.force && !request.isChannelSwitch) {
@@ -2288,9 +2331,9 @@ function announceOffer(version: string, request: UpdateRequest): boolean {
 			),
 		);
 	} else if (comparison > 0) {
-		console.log(chalk.cyan(`New version available: ${version}`));
+		console.log(chalk.cyan(`New version available: ${label}`));
 	} else {
-		console.log(chalk.yellow(`Forcing reinstall of ${version}`));
+		console.log(chalk.yellow(`Forcing reinstall of ${label}`));
 	}
 	return true;
 }
@@ -2326,6 +2369,38 @@ async function runBinaryUpdate(
 		throw updateError("Update failed", err);
 	}
 	return { kind: "installed", version: build.version };
+}
+
+/**
+ * Update a fork build from its own GitHub releases. Forks have no build
+ * service and no npm package: the newest `collab-v<semver>-<n>` release of
+ * {@link RELEASE_REPO} is the offer, ordered against the running build's tag
+ * ({@link compareForkTags}), and its asset replaces the binary at the resolved
+ * target. Channels do not apply.
+ */
+async function runForkUpdate(request: UpdateRequest): Promise<UpdateOutcome> {
+	let latest: ForkBuild;
+	try {
+		latest = await fetchLatestForkBuild(RELEASE_REPO, OMP_BUILD.fileName(await currentBuildHost(), VERSION));
+	} catch (err) {
+		throw updateError("Failed to check for updates", err);
+	}
+	const offer = { comparison: compareForkTags(latest.tag, BUILD_TAG), label: latest.tag };
+	const forkRequest = { ...request, isChannelSwitch: false, persistChannel: false };
+	if (!announceOffer(latest.build.version, forkRequest, offer)) return { kind: "current" };
+	if (request.check) return { kind: "available", version: latest.build.version };
+
+	try {
+		const target = await resolveUpdateTarget({ allowPackageManagers: false });
+		if (target.method !== "binary") throw new Error(`Could not resolve a standalone ${APP_NAME} binary in PATH`);
+		await updateViaBinaryAt(target.path, latest.build, {
+			validateExistingTarget: target.validateExistingTarget,
+			onProgress: request.onProgress,
+		});
+	} catch (err) {
+		throw updateError("Update failed", err);
+	}
+	return { kind: "installed", version: latest.build.version };
 }
 
 /**
@@ -2458,6 +2533,12 @@ export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutco
 		console.log(chalk.yellow(reason));
 		return { kind: "unsupported", reason };
 	}
+	const checkout = ompPath ? await sourceCheckoutOf(ompPath) : undefined;
+	if (checkout) {
+		const reason = `${ompPath} runs from the source checkout at ${checkout}; update it with git there (git pull, then bun install).`;
+		console.log(chalk.yellow(reason));
+		return { kind: "unsupported", reason };
+	}
 	// `update.channel` picks the channel; --canary/--stable switch and persist it.
 	await Settings.init({ cwd: getProjectDir() });
 	console.log(chalk.dim(`Current version: ${VERSION}`));
@@ -2472,6 +2553,7 @@ export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutco
 		persistChannel: opts.channel !== undefined,
 		onProgress: opts.onProgress,
 	};
+	if (IS_FORK_BUILD) return await runForkUpdate(request);
 
 	const lock = opts.check ? undefined : acquireInstallLock();
 	try {

@@ -40,7 +40,7 @@ import type { SamplingParameter } from "../session/session-entries";
 import { CLI_THINKING_LEVELS } from "../thinking/cli-levels";
 import { getConfiguredThinkingLevelMetadata } from "../thinking/levels";
 import { noThinkingMessage, resolveThinkingArgument } from "./helpers/effort";
-import { parseSubcommand, usage } from "./helpers/parse";
+import { commandConsumed, parseSubcommand, usage } from "./helpers/parse";
 import { handleSecurityCommand } from "./helpers/security";
 import { inlineChoice, replyHandlers, subcommands, thenClear, toggleTarget } from "./helpers/spec-handlers";
 import { buildArgumentCompletions, buildEffortArgumentCompletions } from "./builtin-completions";
@@ -52,6 +52,8 @@ import { formatSlowModeResetClock } from "../session/anthropic-slow-mode";
 import { cfgExtendedContext } from "../session/context-settings";
 import { cfgGoalEnabled } from "../goals/settings";
 import { cfgPlanEnabled } from "../plan-mode/settings";
+import { describeProfiles, describeSwitch } from "../profiles/command";
+import { runApprovalsCommand } from "../tools/approval-grants";
 import { formatKeyHint } from "../ui/keys/hints";
 
 /**
@@ -345,6 +347,48 @@ export const BUILTIN_MODE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 			return "Plan: off";
 		},
 		handleTui: draftModeHandler((ctx, prompt, input) => ctx.handlePlanModeCommand(prompt, input)),
+	},
+	{
+		name: "profile",
+		icon: "agents",
+		description: "Show or switch the agent profile (tools, approval, model and prompt bundle)",
+		acpDescription: "Show or switch the agent profile",
+		acpInputHint: "[name]",
+		inlineHint: "[name]",
+		allowArgs: true,
+		getTuiAutocompleteDescription: runtime => `Profile: ${runtime.ctx.session.profiles.active.name}`,
+		handle: async (command, runtime) => {
+			const name = command.args.trim();
+			if (!name) {
+				await runtime.output(describeProfiles(runtime.session));
+				return commandConsumed();
+			}
+			await runtime.output(describeSwitch(await runtime.session.profiles.switch(name)));
+			return commandConsumed();
+		},
+	},
+	{
+		name: "approvals",
+		icon: "shield",
+		description: 'List or remove saved tool approvals ("Always allow" / "Deny always" choices)',
+		acpDescription: "List or remove saved tool approvals",
+		acpInputHint: "[list | remove <number|id> | clear [session|project]]",
+		subcommands: [
+			{ name: "list", description: "Show saved approvals" },
+			{ name: "remove", description: "Remove one saved approval", usage: "<number|id>" },
+			{ name: "clear", description: "Remove every saved approval", usage: "[session|project]" },
+		],
+		subcommandOptional: true,
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			const store = runtime.session.extensionRunner?.approvalGrants;
+			await runtime.output(
+				store
+					? runApprovalsCommand(store, command.args, runtime.cwd)
+					: "Saved approvals are unavailable in this session.",
+			);
+			return commandConsumed();
+		},
 	},
 	{
 		name: "plan-review",

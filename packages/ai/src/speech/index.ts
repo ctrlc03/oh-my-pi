@@ -1,5 +1,6 @@
 import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
 import * as AIError from "../error";
+import { assertProviderAllowedInPrivateMode } from "../private-mode";
 import { synthesizeOpenAiSpeech } from "./openai-speech";
 import type { SpeechFormat, SpeechOptions, SpeechRequest, SpeechResult } from "./types";
 import { synthesizeXaiSpeech } from "./xai-tts";
@@ -34,6 +35,7 @@ export function synthesizeSpeech(
 	request: SpeechRequest,
 	options: SpeechOptions,
 ): Promise<SpeechResult> {
+	assertProviderAllowedInPrivateMode(model.provider);
 	if (request.voice === undefined && model.voice !== undefined) request = { ...request, voice: model.voice };
 	switch (model.api) {
 		case "xai-tts":

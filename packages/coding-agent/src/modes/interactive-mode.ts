@@ -98,6 +98,7 @@ import {
 	type McpConnectionStatusEvent,
 } from "../mcp/startup-events";
 import { humanizePlanTitle, type PlanApprovalDetails, resolvePlanTitle } from "../plan-mode/approved-plan";
+import { DEFAULT_PROFILE_NAME } from "../profiles/definition";
 import {
 	isJudgmentBatchProgress,
 	JUDGMENT_BATCH_PROGRESS_EVENT_CHANNEL,
@@ -2775,6 +2776,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		// The startup theme loaded before this listener existed.
 		this.#warnThemeLoadError();
+		this.#updateProfileStatus();
+		this.#eventBusUnsubscribers.push(this.session.profiles.onChange(() => this.#updateProfileStatus()));
 		// Config warnings and the symbol preset may have changed before their listeners existed.
 		this.composer.relabel();
 		this.#syncHeaderExtras();
@@ -4503,6 +4506,11 @@ export class InteractiveMode implements InteractiveModeContext {
 	#updateVibeModeStatus(): void {
 		this.statusLine.setModes({ vibe: this.vibeModeEnabled });
 		this.#notifyModeChanged();
+	}
+
+	#updateProfileStatus(): void {
+		const profile = this.session.profiles.active;
+		this.statusLine.setModes({ agentProfile: profile.name === DEFAULT_PROFILE_NAME ? undefined : profile.name });
 	}
 
 	#updatePreciseModeStatus(): void {
@@ -7681,6 +7689,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	handleContextCommand(): Promise<void> {
 		return this.#commandController.handleContextCommand();
+	}
+
+	handleContextPruneCommand(selectors: string[]): Promise<void> {
+		return this.#commandController.handleContextPruneCommand(selectors);
 	}
 
 	#vibeSessionTransitionBlocked(): boolean {

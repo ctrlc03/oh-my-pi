@@ -127,8 +127,8 @@ function installVirtualTime(): VirtualClock {
 
 /** Points file lookup at `servers` and stubs workspace watched-file notifications. */
 function mockServers(servers: Array<[string, ServerConfig]>) {
-	vi.spyOn(lspConfig, "loadConfig").mockReturnValue({ servers: {}, idleTimeoutMs: undefined });
-	vi.spyOn(lspConfig, "getServersForFile").mockReturnValue(servers);
+	vi.spyOn(lspConfig, "loadConfig").mockResolvedValue({ servers: {}, idleTimeoutMs: undefined });
+	vi.spyOn(lspConfig, "getServersForFile").mockResolvedValue(servers);
 	return vi.spyOn(lspClient, "notifyWorkspaceWatchedFiles").mockResolvedValue();
 }
 
@@ -383,7 +383,7 @@ describe("LSP diagnostics freshness", () => {
 		mockLspServer(cwd, (client, uri) =>
 			publishDiagnostics(client, uri, [], client.openFiles.get(uri)?.version ?? null),
 		);
-		vi.spyOn(lspConfig, "getServersForFile").mockImplementation((_config, filePath) =>
+		vi.spyOn(lspConfig, "getServersForFile").mockImplementation(async (_config, filePath) =>
 			filePath.endsWith(".module.scss") ? [] : [["test-lsp", TEST_SERVER]],
 		);
 		vi.spyOn(lspClient, "notifyWorkspaceWatchedFiles").mockImplementation(async (_cwd, changes, notifySignal) => {
@@ -623,11 +623,11 @@ describe("LSP diagnostics freshness", () => {
 			});
 			client.config = server;
 			openFile(client, fileToUri(filePath));
-			vi.spyOn(lspConfig, "loadConfig").mockReturnValue({
+			vi.spyOn(lspConfig, "loadConfig").mockResolvedValue({
 				servers: { "typescript-language-server": server },
 				idleTimeoutMs: undefined,
 			});
-			vi.spyOn(lspConfig, "getServersForFile").mockReturnValue([["typescript-language-server", server]]);
+			vi.spyOn(lspConfig, "getServersForFile").mockResolvedValue([["typescript-language-server", server]]);
 
 			const content = 'import { Database } from "bun:sqlite";\nawait Bun.sleep(1)\n';
 			const result = await writethroughOf(false, true)(filePath, content);

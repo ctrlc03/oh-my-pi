@@ -1638,8 +1638,17 @@ describe("ExtensionRunner", () => {
 			// Even without a turn signal the prompt gets one: an extension's answer closes it.
 			expect(select).toHaveBeenCalledWith(
 				expect.stringContaining("Allow tool: dangerous_tool"),
-				["Approve", "Approve dangerous_tool for this session", "Deny"],
-				{ signal: expect.any(AbortSignal), approval: true },
+				[
+					"Allow once",
+					"Always allow (this session)",
+					"Always allow (this project)",
+					"Deny",
+					"Deny always (this project)",
+				],
+				expect.objectContaining({
+					signal: expect.any(AbortSignal),
+					approval: expect.objectContaining({ tool: "dangerous_tool" }),
+				}),
 			);
 		});
 
@@ -1700,26 +1709,30 @@ describe("ExtensionRunner", () => {
 		it("approving for this session skips later mode prompts of that tool and tier, until the session changes", async () => {
 			const runner = bareRunner();
 			const select = vi.fn(async (_title: string, options: string[]) => options[1]);
+			// A bash call with no command derives no saved-grant rule ("Always allow" needs one), so the prompt is
+			// the plain approval-mode one that offers the per-session choice.
+			const sessionTool = { ...approvalTool, name: "bash" };
 			selectWith(runner, select);
 			const run = (tool: AgentTool, id: string) =>
 				wrap(tool, runner).execute(id, {}, undefined, undefined, toolContext());
-			await run(approvalTool, "call-grant");
-			await run(approvalTool, "call-granted");
+			await run(sessionTool, "call-grant");
+			await run(sessionTool, "call-granted");
 			expect(select).toHaveBeenCalledTimes(1);
 			// The grant covers that tool at that tier only: its write-tier calls and other tools still ask.
-			await run({ ...approvalTool, approval: "write" }, "call-write-tier");
+			await run({ ...sessionTool, approval: "write" }, "call-write-tier");
 			await run({ ...approvalTool, name: "other_tool" }, "call-other");
 			expect(select).toHaveBeenCalledTimes(3);
 			// A critical override asks every time and never offers the session choice.
 			select.mockImplementationOnce(async () => "Approve");
-			await run({ ...approvalTool, approval: () => ({ tier: "exec", override: true }) }, "call-critical");
-			expect(select).toHaveBeenLastCalledWith(expect.any(String), ["Approve", "Deny"], {
-				signal: expect.any(AbortSignal),
-				approval: true,
-			});
+			await run({ ...sessionTool, approval: () => ({ tier: "exec", override: true }) }, "call-critical");
+			expect(select).toHaveBeenLastCalledWith(
+				expect.any(String),
+				["Approve", "Deny"],
+				expect.objectContaining({ signal: expect.any(AbortSignal) }),
+			);
 			// A new session starts without the grant.
 			await sessionManager.newSession();
-			await run(approvalTool, "call-new-session");
+			await run(sessionTool, "call-new-session");
 			expect(select).toHaveBeenCalledTimes(5);
 		});
 
@@ -2138,7 +2151,13 @@ describe("ExtensionRunner", () => {
 				await run("call-mutated-dialog");
 				expect(select).toHaveBeenCalledWith(
 					expect.stringContaining("Allow tool: dangerous_tool"),
-					["Approve", "Approve dangerous_tool for this session", "Deny"],
+					[
+						"Allow once",
+						"Always allow (this session)",
+						"Always allow (this project)",
+						"Deny",
+						"Deny always (this project)",
+					],
 					expect.anything(),
 				);
 				expect(executed).toHaveBeenCalledTimes(1);

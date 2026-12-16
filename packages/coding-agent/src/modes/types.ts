@@ -1050,6 +1050,7 @@ export interface InteractiveModeContext {
 	handleHotkeysCommand(): void;
 	handleToolsCommand(): void;
 	handleContextCommand(): Promise<void>;
+	handleContextPruneCommand(selectors: string[]): Promise<void>;
 	handleDumpCommand(): Promise<void>;
 	handleDumpAllCommand(): Promise<void>;
 	handleDumpAnonCommand(): Promise<void>;

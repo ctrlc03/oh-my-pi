@@ -1,6 +1,7 @@
 import type { AgentOptions, AgentTelemetryConfig, AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
 import type { ToolConversationState } from "./tool-state";
 import type { FetchImpl, ImageContent, Message, Model, ServiceTierByFamily, ToolChoice } from "@oh-my-pi/pi-ai";
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { NamedSecretEntry } from "../secrets/obfuscator";
 import type { AsyncJobManagerApi } from "../async/job-manager";
@@ -60,12 +61,20 @@ import { type BuiltinToolName, type HiddenToolName, normalizeToolName, normalize
 import { type CheckpointState, CheckpointTool, type CompletedRewindState, RewindTool } from "./checkpoint";
 import { ContextNotesTool, NewContextTool } from "./context-notes";
 import { DebugTool } from "./debug";
+import { cfgPersonalEnabled } from "../personal/settings";
+import type { PersonalRuntime } from "../personal/runtime";
+import { cfgScheduleEnabled } from "../schedule/settings";
 import { EvalTool } from "./eval";
 import { resolveEvalBackends } from "./eval-backends";
 import { GithubTool } from "./gh";
 import { GitlabTool } from "./gl";
 import { GlobTool } from "./glob";
 import { GrepTool } from "./grep";
+import { chatTreeActive } from "../personal/chat-tree/mode";
+import type { ChatTreeSession } from "../personal/chat-tree/session";
+import { DateTool, ZoomTool } from "./chat-tree-tools";
+import { NotifyOwnerTool } from "./notify-owner";
+import { ScheduleTool } from "./schedule";
 import { FindTool, isFindEnabled } from "./jfind";
 import { LearnTool } from "./learn";
 import { ManageSkillTool } from "./manage-skill";
@@ -79,18 +88,24 @@ import { type PlanProposalHandler, specialToolCommands } from "./resolve";
 import { SecurityScanTool } from "./security-scan";
 import { supportsExternalThinking, ThinkTool } from "./think";
 import { TodoTool } from "./todo";
+import { FlowTool } from "./flow";
+import { TraceTool } from "./trace";
 import { supportsVideoRead, VideoReadTool } from "./video-read";
 import { WriteTool } from "./write";
 import type * as VibeTools from "./vibe";
 import { WaitTool } from "./wait";
 import { isMountableAsToolCommand, resolveToolCommand, type ToolCommandState } from "./tool-commands";
 import { YieldTool } from "./yield";
+import { WatchPrTool } from "./watch-pr";
+import type { PrWatchManager } from "../pr-watch/manager";
+import { cfgPrWatchEnabled } from "../pr-watch/settings";
 import { specialToolApplies } from "./special-tools";
 import {
 	cfgAskEnabled,
 	cfgAstEditEnabled,
 	cfgAstGrepEnabled,
 	cfgCheckpointEnabled,
+	cfgCodemapEnabled,
 	cfgDebugEnabled,
 	cfgFindEnabled,
 	cfgGithubEnabled,
@@ -566,6 +581,12 @@ export interface ToolSession {
 	setPlanProposalHandler?(handler: PlanProposalHandler | null): void;
 	/** Get active checkpoint state if any. */
 	getCheckpointState?: () => CheckpointState | undefined;
+	/** The session's pull request watcher (`watch_pr`); absent where PR watching is not offered. */
+	getPrWatch?: () => PrWatchManager;
+	/** The session's Personal agent runtime (`notify_owner`, event inbox, turn origin); absent unless `personal.enabled`. */
+	getPersonal?: () => PersonalRuntime | undefined;
+	/** The session's chat (`zoom`, `date`) in the Personal `chat-tree` memory mode; absent otherwise. */
+	getChatTree?: () => ChatTreeSession | undefined;
 	/** Set or clear active checkpoint state. */
 	setCheckpointState?: (state: CheckpointState | null) => void;
 	/** Get the most recent completed rewind, if this session just rewound a checkpoint. */
@@ -645,12 +666,18 @@ export const BUILTIN_TOOLS: Record<BuiltinToolName, ToolFactory> = {
 	ast_edit: s => new AstEditTool(s),
 	ask: AskTool.createIf,
 	debug: DebugTool.createIf,
+	schedule: ScheduleTool.createIf,
+	notify_owner: NotifyOwnerTool.createIf,
+	zoom: ZoomTool.createIf,
+	date: DateTool.createIf,
 	eval: s => new EvalTool(s),
 	github: GithubTool.createIf,
 	gitlab: GitlabTool.createIf,
 	glob: s => new GlobTool(s, { rootPathAlias: true }),
 	grep: s => new GrepTool(s),
 	find: s => new FindTool(s),
+	trace: s => new TraceTool(s),
+	flow: s => new FlowTool(s),
 	lsp: LspTool.createIf,
 	checkpoint: CheckpointTool.createIf,
 	rewind: RewindTool.createIf,
@@ -667,6 +694,7 @@ export const BUILTIN_TOOLS: Record<BuiltinToolName, ToolFactory> = {
 	reflect: MemoryReflectTool.createIf,
 	learn: LearnTool.createIf,
 	manage_skill: ManageSkillTool.createIf,
+	watch_pr: WatchPrTool.createIf,
 };
 
 export const HIDDEN_TOOLS: Record<HiddenToolName, ToolFactory> = {
@@ -677,6 +705,13 @@ export const HIDDEN_TOOLS: Record<HiddenToolName, ToolFactory> = {
 };
 
 export type ToolName = BuiltinToolName;
+
+/**
+ * Built-ins that send session content to a third-party service and so are withheld from private
+ * sessions. `bash`, `eval`, MCP servers and extension tools can still reach the network: the guard
+ * covers model requests, not arbitrary tools (see `docs/private-sessions.md`).
+ */
+export const PRIVATE_SESSION_EXCLUDED_TOOLS: ReadonlySet<string> = new Set(["web_search"]);
 
 /**
  * Built-ins whose registration follows live settings through the session's built-in
@@ -815,12 +850,17 @@ async function buildBuiltinToolPlan(
 			requestedTools.push("ast_edit");
 		}
 		if (["hindsight", "mnemopi"].includes(cfgMemoryBackend.get(session.settings))) {
-			for (const name of ["recall", "retain", "reflect"]) {
+			for (const name of chatTreeActive(session.settings) ? ["retain"] : ["recall", "retain", "reflect"]) {
 				if (!requestedTools.includes(name)) requestedTools.push(name);
 			}
 		}
 		if (cfgMemoryBackend.get(session.settings) === "mnemopi" && !requestedTools.includes("memory_edit")) {
 			requestedTools.push("memory_edit");
+		}
+		if (chatTreeActive(session.settings) && (session.taskDepth ?? 0) === 0) {
+			for (const name of ["zoom", "date"]) {
+				if (!requestedTools.includes(name)) requestedTools.push(name);
+			}
 		}
 		if (externalThinkingActive && !requestedTools.includes("think")) {
 			requestedTools.push("think");
@@ -843,6 +883,8 @@ async function buildBuiltinToolPlan(
 	}
 	const editDisabled = cfgEditMode.get(session.settings) === "none";
 	const isToolAllowed = (name: string) => {
+		// A private session sends nothing to external services: these tools are not offered, however requested.
+		if (isPrivateModeActive() && PRIVATE_SESSION_EXCLUDED_TOOLS.has(name)) return false;
 		// Never in the default set. Explicitly activatable while goal.enabled and
 		// no goal record exists yet — /guided-goal enables it so the agent can
 		// finish the interview with `goal create`, which turns goal mode on. Once
@@ -859,12 +901,17 @@ async function buildBuiltinToolPlan(
 		if (name === "bash") return editDisabled || cfgBashEnabled.get(session.settings);
 		if (name === "eval") return allowEval;
 		if (name === "debug") return cfgDebugEnabled.get(session.settings);
+		if (name === "schedule") return cfgScheduleEnabled.get(session.settings) && (session.taskDepth ?? 0) === 0;
+		if (name === "notify_owner") return cfgPersonalEnabled.get(session.settings) && (session.taskDepth ?? 0) === 0;
+		if (name === "zoom" || name === "date") return chatTreeActive(session.settings) && (session.taskDepth ?? 0) === 0;
 		if (name === "todo")
 			return session.prewalkOwnsTodo === true || (!includeYield && cfgTodoEnabled.get(session.settings));
 		if (name === "glob") return cfgGlobEnabled.get(session.settings);
 		if (name === "grep") return cfgGrepEnabled.get(session.settings);
 		if (name === "find") return isFindEnabled(session);
+		if (name === "trace" || name === "flow") return cfgCodemapEnabled.get(session.settings);
 		if (name === "github") return cfgGithubEnabled.get(session.settings);
+		if (name === "watch_pr") return cfgPrWatchEnabled.get(session.settings);
 		if (name === "gitlab") return cfgGitlabEnabled.get(session.settings);
 		if (name === "ast_grep") return cfgAstGrepEnabled.get(session.settings);
 		if (name === "ast_edit") return cfgAstEditEnabled.get(session.settings);
@@ -880,6 +927,8 @@ async function buildBuiltinToolPlan(
 				((session.taskDepth ?? 0) === 0 || requestedTools !== undefined)
 			);
 		if (name === "retain" || name === "recall" || name === "reflect") {
+			// The chat's `zoom` is the only way to navigate memory in the chat-tree mode.
+			if (name !== "retain" && chatTreeActive(session.settings)) return false;
 			return ["hindsight", "mnemopi"].includes(cfgMemoryBackend.get(session.settings));
 		}
 		if (name === "memory_edit") return cfgMemoryBackend.get(session.settings) === "mnemopi";

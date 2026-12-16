@@ -6,7 +6,13 @@
  */
 import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	ToolApprovalDecision,
+} from "@oh-my-pi/pi-agent-core";
 import type { FindToolDetails } from "../details/find";
 import { earlierCalls, OBSERVED_BY } from "../earlier-calls";
 import { ToolError } from "../tool-errors";
@@ -25,6 +31,7 @@ import findDescription from "../../prompts/tools/find.md" with { type: "text" };
 import { SPOTLIGHT_ENTRY } from "../../spotlight/types";
 import type { ToolSession } from "..";
 import { resolveToolTier } from "../approval";
+import { createPathRuleFilter, searchRootApproval, searchRootCandidates } from "../path-rules";
 import {
 	formatPathRelativeToCwd,
 	normalizePathLikeInput,
@@ -85,7 +92,16 @@ export function findHintVisible(session: ToolSession): boolean {
 /** Semantic search tool: describe a behavior, get files and line ranges that implement it. */
 export class FindTool implements AgentTool<typeof findSchema, FindToolDetails> {
 	readonly name = "find";
-	readonly approval = searchPathTier;
+	readonly approval = (args: unknown): ToolApprovalDecision => {
+		const scope = (args as { path?: unknown } | null)?.path;
+		// Only a prompt gates a search root; denied paths are filtered from the results instead.
+		return searchRootApproval(
+			this.session,
+			"find",
+			searchPathTier(args),
+			searchRootCandidates(typeof scope === "string" ? [scope] : undefined),
+		);
+	};
 	/** `always-ask-cached` keys: the tree (or file) it searches, as `grep` reports one. */
 	readonly approvalCacheTargets = (args: unknown): readonly string[] | undefined => {
 		const root = (args as { path?: string } | null | undefined)?.path;
@@ -150,6 +166,12 @@ export class FindTool implements AgentTool<typeof findSchema, FindToolDetails> {
 		const verifyJudge = verifyModel ? resolveJudge({ ...judgeDeps, leadModel: verifyModel }) : undefined;
 		const experiment = this.session.spotlight;
 		const started = performance.now();
+		// Denied (and unapproved prompt-gated) files are neither listed nor read by the judge.
+		const pathFilter = createPathRuleFilter(
+			this.session,
+			this.name,
+			searchRootCandidates(params.path === undefined ? undefined : [params.path]),
+		);
 		const timeoutMs = cfgFindTimeoutMs.get(this.session.settings);
 		const deadline = AbortSignal.timeout(timeoutMs);
 		// The phase the deadline interrupts, named when nothing was verified before it.
@@ -166,6 +188,7 @@ export class FindTool implements AgentTool<typeof findSchema, FindToolDetails> {
 				spotlight: experiment ? { client: experiment.client, thinking: experiment.thinking } : undefined,
 				slots: ((this.session as SessionWithJudgeSlots)[kJudgeSlots] ??= new Semaphore(PARALLEL)),
 				includeHidden: false,
+				visible: pathFilter && (filePath => filePath.includes("://") || !pathFilter.hides(filePath)),
 				signal,
 				deadline,
 				deadlineAt: started + timeoutMs,
@@ -290,6 +313,8 @@ export class FindTool implements AgentTool<typeof findSchema, FindToolDetails> {
 			out.push("", "unranked literal keyword matches (not semantically judged):");
 			for (const match of lexicalFallback) out.push(`  ${match.rel}:${match.line}  ${match.snippet}`);
 		}
+		const pathFilterNote = pathFilter?.note();
+		if (pathFilterNote) out.push("", pathFilterNote);
 		const unanswered = stats.unanswered > 0 ? ` · ${stats.unanswered} unanswered` : "";
 		out.push(
 			"",

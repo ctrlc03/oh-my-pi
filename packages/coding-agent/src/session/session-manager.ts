@@ -3,6 +3,7 @@ import type { Settings } from "../config/settings";
 import { cfgDefaultThinkingLevel } from "./settings";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import type {
 	ImageContent,
 	Message,
@@ -154,6 +155,7 @@ import {
 	writeTerminalBreadcrumb,
 } from "./session-paths";
 import { forgetExternalizedBlobs, prepareEntryForPersistence } from "./session-persistence";
+import { assertSessionPrivacyCompatible } from "./private-session";
 import { loadPinnedSessionIds, sortPinnedFirst } from "./session-pins";
 import {
 	customSessionStorage,
@@ -684,6 +686,8 @@ export class SessionEntryIndex {
 	#labels = new Map<string, string>();
 	#leaf: string | null = null;
 	#usage = emptyUsageStatistics();
+	/** Message objects whose usage is already in {@link #usage}; lets live tails avoid double counting. */
+	#usageMessages = new WeakSet<object>();
 	// Branch memo: getBranch() walks leaf-to-root per call (array + Set +
 	// reverse) on per-frame/per-turn paths. The branch only changes on
 	// insert/rebuild/setLeaf, so cache the array keyed on (leaf, generation).
@@ -774,6 +778,7 @@ export class SessionEntryIndex {
 
 		const usage = entryUsage(entry);
 		addUsage(this.#usage, usage);
+		if (entry.type === "message" && usage) this.#usageMessages.add(entry.message);
 		// Completed `task` results carry the child's spend; tracked apart so the
 		// status line can split the session's own cost from its subagents'.
 		if (usage && entry.type === "message" && entry.message.role === "toolResult") {
@@ -941,6 +946,11 @@ export class SessionEntryIndex {
 
 	usageSnapshot(): UsageStatistics {
 		return { ...this.#usage };
+	}
+
+	/** Whether the usage carried by this message object is already in {@link usageSnapshot}. */
+	hasUsageOf(message: object): boolean {
+		return this.#usageMessages.has(message);
 	}
 
 	pathTo(id: string | null | undefined = this.#leaf): SessionEntry[] {
@@ -1365,6 +1375,13 @@ export class SessionManager {
 	 * in-memory (pre-blob-externalization) entry, so inline images survive.
 	 */
 	onEntryAppended?: (entry: SessionEntry) => void;
+
+	/**
+	 * Collab replication tap: invoked after the active leaf moves without an
+	 * append (branch, reset, or the leaf move of a branch summary), so the
+	 * room can tell guests the active path changed.
+	 */
+	onLeafMoved?: () => void;
 
 	#turnBudgetTotal: number | null = null;
 	#turnBudgetHard = false;
@@ -2738,6 +2755,7 @@ export class SessionManager {
 			...origin,
 			providerPromptCacheKey: options?.providerPromptCacheKey,
 			taskPromptCacheKey: options?.taskPromptCacheKey,
+			private: options?.private === true || isPrivateModeActive() ? true : undefined,
 		};
 		const workspace = normalizeSessionWorkspace({
 			cwd: this.#cwd,
@@ -2806,6 +2824,18 @@ export class SessionManager {
 		if (batch && !batch.collecting) {
 			batch.externalLeafChanged = true;
 			batch.externalLeafId = id;
+		}
+		// Mid-batch moves stay silent: the batch's entries are not yet durable or announced.
+		if (!batch) this.#notifyLeafMoved();
+	}
+
+	#notifyLeafMoved(): void {
+		const callback = this.onLeafMoved;
+		if (!callback) return;
+		try {
+			callback();
+		} catch (err) {
+			logger.warn("collab leaf hook failed", { error: String(err) });
 		}
 	}
 
@@ -3213,6 +3243,14 @@ export class SessionManager {
 		loadedSession?: SessionLoadResult,
 		options?: { throwIfMissing?: boolean; newSession?: NewSessionOptions },
 	): Promise<void> {
+		// A refused session must leave the current one untouched: check privacy before the writer
+		// closes and the claim is released. The file being left is the current one, which only the
+		// drain below makes readable, so it is loaded after it.
+		if (loadedSession === undefined && path.resolve(sessionFile) !== this.#sessionFile) {
+			loadedSession = await loadSessionFile(path.resolve(sessionFile), this.#storage);
+			const probedHeader = loadedSession.entries[0];
+			if (probedHeader?.type === "session") assertSessionPrivacyCompatible(probedHeader.private === true);
+		}
 		await this.#drainAndCloseWriter();
 		this.#clearDiskError();
 		this.#draftOnlySessionCleanupArmed = false;
@@ -3230,6 +3268,9 @@ export class SessionManager {
 			);
 		}
 
+		// Before this manager adopts the file: a refused session never becomes the current one.
+		const loadedHeader = loaded.entries[0];
+		if (loadedHeader?.type === "session") assertSessionPrivacyCompatible(loadedHeader.private === true);
 		// A switch gives up the previous file only once the target has loaded with a valid header.
 		// Opening claims nothing: the first write does, so inspecting a session never counts as owning it.
 		SessionManager.#releaseClaimRef(this.#sessionClaim);
@@ -3442,6 +3483,7 @@ export class SessionManager {
 			forkTrigger: "fork",
 			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
 			taskPromptCacheKey: this.#header.taskPromptCacheKey,
+			private: this.#header.private,
 			inheritedThroughEntryId: inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
 			forkBaseline: subagentTree && this.#forkBaseline(subagentTree),
 		};
@@ -3763,7 +3805,10 @@ export class SessionManager {
 		const manager = new SessionManager(this.#cwd, sessionDir, true, storage, this.#sessionStorageDirs);
 		manager.#rememberSessionStorageDir(manager.#sessionDir);
 		manager.#suppressBreadcrumb = options?.suppressBreadcrumb === true;
-		manager.#resetToNewSession({ taskPromptCacheKey: this.#header.taskPromptCacheKey });
+		manager.#resetToNewSession({
+			taskPromptCacheKey: this.#header.taskPromptCacheKey,
+			private: this.#header.private,
+		});
 		manager.#sessionName = this.#sessionName;
 		manager.#titleSource = this.#titleSource;
 		manager.#titleUpdatedAt = this.#titleUpdatedAt;
@@ -3848,6 +3893,7 @@ export class SessionManager {
 			}
 			this.#atomicEntryBatch = undefined;
 			this.#notifyDurableEntries(batch.deferredNotifications);
+			if (batch.externalLeafChanged) this.#notifyLeafMoved();
 			return result;
 		} catch (error) {
 			batch.collecting = false;
@@ -3884,6 +3930,7 @@ export class SessionManager {
 			const retainedNotifications = batch.deferredNotifications.filter(entry => !batch.entryIds.has(entry.id));
 			this.#atomicEntryBatch = undefined;
 			this.#notifyDurableEntries(retainedNotifications);
+			if (batch.externalLeafChanged) this.#notifyLeafMoved();
 			throw error;
 		}
 	}
@@ -4113,6 +4160,11 @@ export class SessionManager {
 		return this.#cwd;
 	}
 
+	/** Whether this session is private: its model requests are limited to `private.providers`. */
+	isPrivate(): boolean {
+		return this.#header?.private === true;
+	}
+
 	/** Recorded cwd from the session header (original project), may differ from runtime {@link getCwd} when fallback retained launch cwd. */
 	getRecordedCwd(): string | undefined {
 		return this.#header?.cwd;
@@ -4252,6 +4304,11 @@ export class SessionManager {
 
 	getUsageStatistics(): UsageStatistics {
 		return this.#index.usageSnapshot();
+	}
+
+	/** Whether this message object's usage is already counted in {@link getUsageStatistics}. */
+	hasUsageOf(message: object): boolean {
+		return this.#index.hasUsageOf(message);
 	}
 
 	/** Prompt-cache counters for this session's own assistant turns since the latest compaction or reset. */
@@ -4635,7 +4692,8 @@ export class SessionManager {
 	 * only this journal, so a store left out would show no recap at all.
 	 */
 	recordRecap(recap: string): void {
-		if (this.#persist && !(this.#storage instanceof MemorySessionStorage)) {
+		// Recaps live in the shared history.db; a private session journals none.
+		if (this.#persist && !(this.#storage instanceof MemorySessionStorage) && !isPrivateModeActive()) {
 			recordSessionRecap(this.#sessionId, this.#cwd, recap, this.#recapJournalPath);
 		}
 	}
@@ -4681,13 +4739,14 @@ export class SessionManager {
 	}
 
 	/**
-	 * The live header and entries, for collab replication. Nothing is copied:
-	 * the host mutates entries in place on rewrite paths, so callers must not
-	 * mutate what this returns and must serialize it synchronously, before any
-	 * such rewrite can run.
+	 * The live header and the active path (root → leaf), for collab replication:
+	 * abandoned branches stay on the host. Nothing is copied: the host mutates
+	 * entries in place on rewrite paths, and the path is a live view that grows
+	 * with appends, so callers must not mutate what this returns and must
+	 * serialize it synchronously, before any such change can run.
 	 */
 	snapshotForReplication(): { header: SessionHeader; entries: readonly SessionEntry[] } {
-		return { header: this.#header, entries: this.#entries };
+		return { header: this.#header, entries: this.#index.branchView() };
 	}
 
 	/**
@@ -4766,9 +4825,8 @@ export class SessionManager {
 			...usage,
 			...(activeLeafId !== owner.parentId ? { activeLeafId } : {}),
 		};
+		// An off-branch entry carries `activeLeafId`, so the index returns the leaf there before observers run.
 		this.#recordEntry(entry);
-		// Through #setLeaf so an in-flight atomic batch restores this leaf, not the usage entry, on rollback.
-		if (activeLeafId !== owner.parentId) this.#setLeaf(activeLeafId);
 		return entry.id;
 	}
 
@@ -5465,6 +5523,7 @@ export class SessionManager {
 			// discarded on partial sessions (see the catalog rules README).
 			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
 			additionalDirectories: this.#additionalDirectories.length > 0 ? [...this.#additionalDirectories] : undefined,
+			private: this.#header.private,
 			inheritedThroughEntryId: inheritedMarkerWithin(
 				entriesToKeep,
 				this.#entries,
@@ -5577,6 +5636,7 @@ export class SessionManager {
 			id,
 			timestamp,
 			cwd: path.resolve(cwd),
+			private: isPrivateModeActive() ? true : undefined,
 		};
 		const file = path.join(sessionDir, `${fileSafeTimestamp(timestamp)}_${id}.jsonl`);
 		storage.writeTextSync(file, `${serializeTitleSlot({ updatedAt: timestamp })}${JSON.stringify(header)}\n`);
@@ -5627,6 +5687,8 @@ export class SessionManager {
 		await resolveBlobRefsInEntries(sourceEntries, manager.#blobs);
 
 		const sourceHeader = sourceEntries.find(entry => entry.type === "session") as SessionHeader | undefined;
+		// Before anything is written: a private process forks only private transcripts, and a fork of a private one stays private.
+		assertSessionPrivacyCompatible(sourceHeader?.private === true);
 		const history = sourceEntries.filter(entry => entry.type !== "session") as SessionEntry[];
 		const repairedUsage = normalizeLoadedUsage(history);
 		if (options?.resetInheritedCost) SessionManager.#resetInheritedUsageCost(history);
@@ -5659,6 +5721,7 @@ export class SessionManager {
 				forkTrigger: options?.trigger ?? "fork",
 				providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(sourceHeader),
 				taskPromptCacheKey: sourceHeader?.taskPromptCacheKey,
+				private: sourceHeader?.private,
 				sessionId: options?.sessionId,
 			},
 			options?.sessionFile,

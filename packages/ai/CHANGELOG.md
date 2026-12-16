@@ -4,6 +4,10 @@
 
 ### Added
 
+- Added private mode (`@oh-my-pi/pi-ai/private-mode`: `enterPrivateMode`, `PrivateModeError`, `assertProviderAllowedInPrivateMode`): once a process enters it, every dispatch (`stream`, `streamSimple`, each transport HTTP attempt, credential resolution, image, speech, transcription, embeddings, rerank, video and judge calls) throws before any I/O for a provider outside the allowlist; it is one-way and a repeat call can only narrow the list.
+- Auth-gateway client entries accept `budget: { dailyTokens?, dailyCostUsd?, maxConcurrent? }`: once a scoped client's usage for the current UTC day reaches a limit, its inference requests answer `429` (`daily_budget_exhausted`, with the next UTC midnight as the reset) before any credential lookup, in each route's own error format. Usage is totalled per client name in an `AuthGatewayUsageLedger` (`usageLedger` option of `createAuthGatewayRouter` / `startAuthGateway`, in-memory by default; `createMemoryUsageLedger`, `utcDay` exported); gateway-token traffic is never limited. `POST /v1/videos` is checked like the other inference routes, and a completed video's cost counts once, when its job is first polled completed. A budget is checked when a request starts and usage is added when it ends, so a budgeted client's in-flight inference requests are capped at `budget.maxConcurrent` (positive integer, default 16): one over the cap answers `429` `too_many_concurrent_requests` with `retry-after: 1`, which bounds the overshoot to the requests in flight. `validateAuthGatewayClient` checks one client entry as the clients table would, without side effects.
+- Added `AssistantMessage.errorFromAgentLoop`, set when the agent loop rather than the provider ended the turn with the error ([#20336](https://github.com/can1357/oh-my-pi/pull/20336) by [@baekjosh](https://github.com/baekjosh))
+- `/login otari` asks for the region (US, EU, or a custom self-hosted API root) and stores a non-US endpoint with the key, so EU workspaces no longer need `OTARI_BASE_URL` exported for login, discovery, and requests ([#20300](https://github.com/can1357/oh-my-pi/pull/20300) by [@tbille](https://github.com/tbille))
 - Added the `xiaomi-tts` speech API for Xiaomi MiMo TTS ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
 - Antigravity CLI deletes its saved conversations once they have been idle for 14 days, checking once a day; `configureAgyConversationSweep(false)` from `providers/antigravity-cli/conversation-store` turns this off
 - Updating the managed `agy` binary deletes downloaded releases older than the previous one
@@ -568,6 +572,10 @@
 
 - Added automatic detection of thinking capabilities for previously unknown models, with persistent results and support for alternate effort and token-budget request formats.
 
+### Fixed
+
+- A session continued on Claude after turns from another model (for example local models) no longer has every request refused with `Refusal (reasoning_extraction)`: for readers whose classifier refuses replayed reasoning (the `classifier-cot-extraction` catalog axis), `transformMessages` drops the other model's reasoning instead of demoting it to text. Their visible replies and tool calls are kept.
+
 ## [18.20.3] - 2026-11-16
 
 ### Breaking Changes
@@ -937,6 +945,7 @@
 
 ### Added
 
+- `TextContent.cacheBoundary`: a text block of a user message can ask for an Anthropic prompt-cache mark right after it; it counts in the request's four breakpoints, the rolling marks take what is left. Other providers ignore it.
 - Added OpenAI 12-hour prompt caching for GPT-5.6+ on the Responses API: `cacheRetention: "long"` now requests `prompt_cache_options.ttl: "12h"` (instead of the ignored legacy `prompt_cache_retention: "24h"`), and `promptCache.ttl` accepts `"12h"`
 
 ### Fixed
@@ -960,6 +969,7 @@
 
 ### Fixed
 
+- omp no longer crashes at startup when it may not look at `~/.aws` (for example in the collab companion's sandbox, which hides it): an AWS credentials or config file whose details cannot be read now counts as absent.
 - Fixed Anthropic and Bedrock logging one warning per dropped thinking block (hundreds for one request) after a conversation change; the drop now logs one warning with the count ([#16392](https://github.com/can1357/oh-my-pi/pull/16392) by [@will-bogusz](https://github.com/will-bogusz))
 - Fixed Factory Droid Core models (Kimi, GLM, DeepSeek and others) dropping calls to tools with names over 64 characters and their results from later requests; such names now shorten to 64 characters, and shorter names are sent unchanged ([#16384](https://github.com/can1357/oh-my-pi/pull/16384) by [@will-bogusz](https://github.com/will-bogusz))
 - Fixed Devin `/usage` showing no data for accounts signed in with `/login devin`, and Devin chat sending a failing extra auth request for legacy Windsurf Enterprise keys ([#13677](https://github.com/can1357/oh-my-pi/pull/13677) by [@will-bogusz](https://github.com/will-bogusz))

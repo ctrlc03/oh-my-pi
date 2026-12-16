@@ -7,6 +7,7 @@ import {
 	serviceTierFamily,
 	shouldSendServiceTier,
 } from "@oh-my-pi/pi-ai";
+import { assertProviderAllowedInPrivateMode } from "@oh-my-pi/pi-ai/private-mode";
 import {
 	clearAnthropicFastModeFallback,
 	isAnthropicFastModeFallbackDisabled,
@@ -66,6 +67,15 @@ import type { SessionManager } from "./session-manager";
 
 import { cfgDefaultThinkingLevel, cfgProvidersFireworksTier, cfgTiers } from "./settings";
 import { cfgDisabledProviders, cfgEnabledModels } from "../config/model-settings";
+
+/** The session's own model and thinking state, held while a prompt runs on another model. */
+export interface PromptModelBaseline {
+	model: Model;
+	sessionId: string;
+	thinkingLevel: ThinkingLevel | undefined;
+	autoThinking: boolean;
+	autoResolvedLevel: Effort | undefined;
+}
 
 /**
  * Role-model cycle in `roleOrder` for a session running `currentModel` whose
@@ -281,6 +291,7 @@ export class ModelControls {
 			persist?: boolean;
 		},
 	): Promise<{ switched: boolean }> {
+		assertProviderAllowedInPrivateMode(model.provider);
 		if (!this.#host.modelRegistry.hasConfiguredAuth(model)) {
 			throw new Error(`No API key for ${model.provider}/${model.id}`);
 		}
@@ -325,6 +336,7 @@ export class ModelControls {
 		selection: "explicit" | "automatic" = "explicit",
 		isCurrent?: () => boolean,
 	): Promise<boolean> {
+		assertProviderAllowedInPrivateMode(model.provider);
 		if (!this.#host.modelRegistry.hasConfiguredAuth(model)) {
 			throw new Error(`No API key for ${model.provider}/${model.id}`);
 		}
@@ -673,11 +685,11 @@ export class ModelControls {
 		);
 	}
 
-	/** All selectable effort selectors for the active model, in cycle order. */
-	getAvailableEffortSelectors(): ConfiguredThinkingLevel[] {
-		if (!this.#model?.reasoning) return [];
-		const efforts = this.getAvailableThinkingLevels();
-		const ceiling = this.thinkingLevelCeilingFor(this.#model);
+	/** All selectable effort selectors for `model` (the active one by default), in cycle order. */
+	getAvailableEffortSelectors(model: Model | undefined = this.#model): ConfiguredThinkingLevel[] {
+		if (!model?.reasoning) return [];
+		const efforts = getSupportedEfforts(model);
+		const ceiling = this.thinkingLevelCeilingFor(model);
 		const selectable =
 			ceiling === undefined
 				? efforts
@@ -1020,5 +1032,67 @@ export class ModelControls {
 	getAvailableThinkingLevels(): ReadonlyArray<Effort> {
 		if (!this.#model) return [];
 		return getSupportedEfforts(this.#model);
+	}
+
+	// =========================================================================
+	// Per-prompt model override
+	// =========================================================================
+
+	/** Snapshot of the session's own model and thinking state, taken before a prompt's override applies. */
+	capturePromptModelBaseline(model: Model): PromptModelBaseline {
+		return {
+			model,
+			sessionId: this.#host.sessionId(),
+			thinkingLevel: this.#thinkingLevel,
+			autoThinking: this.#autoThinking,
+			autoResolvedLevel: this.#autoResolvedLevel,
+		};
+	}
+
+	/**
+	 * Runs the next turn on `model` without making it the session's model: no transcript
+	 * entry, no settings write, no usage record. Without `thinkingLevel` the session's own
+	 * level (from `baseline`) is re-clamped to the new model. {@link restorePromptModel} undoes it.
+	 * @throws Error if no API key is configured for the model
+	 */
+	async applyPromptModel(
+		baseline: PromptModelBaseline,
+		model: Model,
+		thinkingLevel: ConfiguredThinkingLevel | undefined,
+	): Promise<void> {
+		assertProviderAllowedInPrivateMode(model.provider);
+		if (!this.#host.modelRegistry.hasConfiguredAuth(model)) {
+			throw new Error(`No API key for ${model.provider}/${model.id}`);
+		}
+		const targetModel = await this.#host.modelRegistry.refreshSelectedModelMetadata(model);
+		this.#host.clearActiveRetryFallback();
+		await this.#host.setModelWithProviderSessionReset(targetModel);
+		this.restoreThinkingLevel(thinkingLevel ?? (baseline.autoThinking ? AUTO_THINKING : baseline.thinkingLevel));
+		await this.#host.reconcileHead();
+		this.#notifyThinkingLevel();
+	}
+
+	/** Puts the session's own model and thinking state back after {@link applyPromptModel}. Skipped when the session was replaced meanwhile. */
+	async restorePromptModel(baseline: PromptModelBaseline): Promise<void> {
+		if (this.#host.sessionId() !== baseline.sessionId) return;
+		this.#host.clearActiveRetryFallback();
+		await this.#host.setModelWithProviderSessionReset(baseline.model);
+		this.restoreThinkingSnapshot(baseline.thinkingLevel, baseline.autoThinking, baseline.autoResolvedLevel);
+		await this.#host.reconcileHead();
+		this.#notifyThinkingLevel();
+	}
+
+	/** Tells listeners the thinking level now in force, without a transcript entry. */
+	#notifyThinkingLevel(): void {
+		this.#host.emit(
+			this.#autoThinking
+				? {
+						type: "thinking_level_changed",
+						thinkingLevel: this.#thinkingLevel,
+						configured: AUTO_THINKING,
+						resolved: this.#autoResolvedLevel,
+					}
+				: { type: "thinking_level_changed", thinkingLevel: this.#thinkingLevel },
+		);
 	}
 }

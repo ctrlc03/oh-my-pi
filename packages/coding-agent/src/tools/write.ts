@@ -62,6 +62,7 @@ import { unwrapHashlineHeaderPath } from "./hashline-header-path";
 import { outputMeta } from "./output-meta";
 import { hasColumnTruncationClause, isColumnTruncationNotice } from "./output-meta-format";
 import { formatPathRelativeToCwd, probeLiteralPathExists, resolveToCwd, specialFileKind } from "./path-utils";
+import { assertPathNotDenied, pathArgCandidates, pathRuleApproval } from "./path-rules";
 import { enforcePlanModeWrite, resolvePlanPath } from "./plan-mode-guard";
 import { decodeUtf8Text } from "./read-format";
 import { routeReadThroughBridge } from "./read-summary";
@@ -394,8 +395,9 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 		const rawPath = stringArg(args, "path");
 		if (rawPath === undefined) return "write";
 		// Unwrap a hashline `[path#TAG]` wrapper (parity with execute) so it gets the bare URL's tier.
-		const router = InternalUrlRouter.instance();
-		return router.writeTier(unwrapHashlineHeaderPath(rawPath), stringArg(args, "content"), this.session);
+		const targetPath = unwrapHashlineHeaderPath(rawPath);
+		const base = InternalUrlRouter.instance().writeTier(targetPath, stringArg(args, "content"), this.session);
+		return pathRuleApproval(this.session, "write", base, pathArgCandidates(targetPath));
 	};
 	/** Always a write for later calls of its batch, whatever its approval tier (a `local://` write needs none) (#22180). */
 	readonly effect = "write";
@@ -697,6 +699,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 
 			const archive = await this.#resolveArchiveWritePath(path, signal);
 			if (archive) {
+				assertPathNotDenied(this.session, "write", archive.absolutePath);
 				const op = archive.exists ? "update" : "create";
 				await enforcePlanModeWrite(this.session, archive.archivePath, { op, signal });
 				const displayPath = `${formatPathRelativeToCwd(archive.absolutePath, this.session.cwd)}:${archive.archiveSubPath}`;
@@ -715,6 +718,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 
 			const sqlite = await this.#resolveSqliteWritePath(path, signal);
 			if (sqlite) {
+				assertPathNotDenied(this.session, "write", sqlite.absolutePath);
 				await enforcePlanModeWrite(this.session, sqlite.sqlitePath, { op: "update", signal });
 				emitWriteProgress(cleanBytes, path, sqlite.absolutePath);
 				const result = await this.#writeSqliteRow(path, cleanContent, sqlite);
@@ -725,6 +729,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 			await assertNotReadSelectorMisfire(path, cleanContent, this.session.cwd);
 			await enforcePlanModeWrite(this.session, path, { op: "create", signal });
 			const absolutePath = await resolvePlanPath(this.session, path, signal);
+			assertPathNotDenied(this.session, "write", absolutePath, { ignoreOutsideProject: target !== undefined });
 			// A located URL write keeps its URL identity in progress, results, and the hashline header.
 			const displayPath = target ? path : formatPathRelativeToCwd(absolutePath, this.session.cwd);
 			const batchRequest = getLspBatchRequest(context?.toolCall);

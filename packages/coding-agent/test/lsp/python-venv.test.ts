@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 test("starts servers with the project's .venv activated", async () => {
-	const client = await getOrCreateClient(getConfig(cwd).servers[SERVER]!, cwd);
+	const client = await getOrCreateClient((await getConfig(cwd)).servers[SERVER]!, cwd);
 	const state = await sendRequest(client, "test/state", {});
 	const env = state && typeof state === "object" && "env" in state ? state.env : undefined;
 

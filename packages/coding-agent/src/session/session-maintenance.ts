@@ -23,6 +23,7 @@ import {
 	calculateContextTokens,
 	canReplayRemoteCompaction,
 	canReplayRemoteCompactionFrom,
+	collectShakeRegions,
 	collectAllShakeRegions,
 	COMPACTION_RECOVERY_BAND,
 	compact,
@@ -32,6 +33,7 @@ import {
 	DEFAULT_SHAKE_CONFIG,
 	type CompactionSettings as EngineCompactionSettings,
 	effectiveReserveTokens,
+	invalidateMessageCache,
 	isTranscriptUsageAnchor,
 	ManualCompactionNoOpError,
 	NativeCompactionError,
@@ -67,6 +69,7 @@ import type {
 	ProviderSessionState,
 } from "@oh-my-pi/pi-ai";
 import * as AIError from "@oh-my-pi/pi-ai/error";
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import { antigravityCliReplayedDigests } from "@oh-my-pi/pi-ai/providers/antigravity-cli";
 import { transcriptDigest } from "@oh-my-pi/pi-ai/providers/antigravity-cli/reconcile";
 import { replaysNativeResponsesHistory } from "@oh-my-pi/pi-ai/providers/openai-shared";
@@ -131,6 +134,7 @@ import type { IdleCompactionMarkerInfo, IdleCompactionTrigger } from "./compacti
 import { setCompactionPresentation } from "./compaction/presentation";
 import { createCompactionMarker } from "./transcript/idle-compaction-marker";
 import {
+	stripImagesFromMessage,
 	assistantTurnDelivered,
 	convertToLlm,
 	invalidateConvertToLlmArrayCache,
@@ -158,6 +162,7 @@ import {
 } from "./session-context";
 import type { CompactionEntry, SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
+import { type ContextItem, type ContextPruneResult, PRUNED_PREFIX, rankContextItems } from "./context-items";
 import { applyShakeImages, SHAKE_DELTA_TYPE, type ShakeDelta, shakePlanDelta } from "./shake-delta";
 import { isPersistenceTruncatedString } from "./session-persistence";
 import type { SessionProviderBoundary } from "./session-provider-boundary";
@@ -701,6 +706,8 @@ export interface SessionShakeOptions {
 	requireArtifact?: boolean;
 	isCurrent?: () => boolean;
 	toolResultsOnly?: boolean;
+	/** Restrict the elision to these tool-result entry ids (whole results only). */
+	entryIds?: ReadonlySet<string>;
 	/** Followup query or focus text used when ranking regions with Spotlight. */
 	query?: string;
 	/** Rank eligible regions with Spotlight before progressive trimming. */
@@ -899,7 +906,11 @@ export class SessionMaintenance {
 	 * everything after it.
 	 */
 	get #compactionSettings(): CompactionSettings {
-		const settings = resolveModelCompactionSettings(this.#host.settings, this.#model);
+		const resolved = resolveModelCompactionSettings(this.#host.settings, this.#model);
+		// A custom endpoint receives the whole transcript; a private process never uses one.
+		const settings: CompactionSettings = isPrivateModeActive()
+			? { ...resolved, remoteEndpoint: undefined }
+			: resolved;
 		const order = resolveCompactionMethodOrder(settings.methodOrder);
 		const model = this.#model;
 		if (!model || !order.includes("remote")) return settings;
@@ -1145,6 +1156,185 @@ export class SessionMaintenance {
 		return { removed: result.imagesDropped ?? 0, tokensFreed: result.tokensFreed };
 	}
 
+	/** Strip image blocks from one entry in place; returns how many were removed. */
+	#stripEntryImages(entry: SessionEntry): number {
+		if (entry.type === "message") return stripImagesFromMessage(entry.message);
+		if (entry.type !== "custom_message" || typeof entry.content === "string") return 0;
+		const kept: typeof entry.content = [];
+		let dropped = 0;
+		for (const part of entry.content) {
+			if (part.type === "image") {
+				dropped++;
+			} else {
+				kept.push(part);
+			}
+		}
+		if (dropped === 0) return 0;
+		if (kept.length === 0) {
+			kept.push({ type: "text", text: "[image removed]" });
+		}
+		entry.content = kept;
+		return dropped;
+	}
+
+	/** Shake config for user-selected pruning: no protected tail, no savings gate, whole tool results only. */
+	#contextPruneConfig(latestCompaction: CompactionEntry | null | undefined): ShakeConfig {
+		return this.#withPlanProtection({
+			...AGGRESSIVE_SHAKE_CONFIG,
+			protectTokens: 0,
+			minSavings: 0,
+			fenceMinTokens: Number.POSITIVE_INFINITY,
+			// Elide every selected result outright; the default compacts the top-ranked share instead.
+			compactStage: false,
+			keepBoundaryId: latestCompaction?.firstKeptEntryId,
+		});
+	}
+
+	/**
+	 * Rank what fills the context window (tool results, per-file reads,
+	 * attachments, system prompt parts, tool schemas) largest first. Items with
+	 * a non-empty `targets` list can be passed to {@link pruneContextItems}.
+	 */
+	getContextItems(): ContextItem[] {
+		const branchEntries = this.#host.sessionManager.getModelBranch();
+		const config = this.#contextPruneConfig(getLatestCompactionEntry(branchEntries));
+		const prunableToolResultIds = new Set<string>();
+		for (const region of collectShakeRegions(branchEntries, this.#tokenizer, config)) {
+			if (region.kind === "toolResult") prunableToolResultIds.add(region.entry.id);
+		}
+		const boundaryIndex =
+			config.keepBoundaryId === undefined
+				? 0
+				: Math.max(
+						0,
+						branchEntries.findIndex(entry => entry.id === config.keepBoundaryId),
+					);
+		const source = this.#host.nonMessageTokenSource();
+		return rankContextItems({
+			entries: branchEntries.slice(boundaryIndex),
+			tokenizer: this.#tokenizer,
+			systemPrompt: source.systemPrompt ?? [],
+			tools: source.agent?.state?.tools ?? [],
+			prunableToolResultIds,
+			cwd: this.#host.sessionManager.getCwd(),
+			totalTokens: this.#host.getContextBreakdown()?.usedTokens,
+		});
+	}
+
+	/**
+	 * Elide the given context items. Tool results go through the shake elision
+	 * (placeholder + `artifact://` recovery link, `prunedAt` stamped, rewrite
+	 * persisted); `@file` mention contents get the same placeholder; image
+	 * blocks are removed like {@link dropImages}. Tool calls and their result
+	 * messages stay in place, so the provider transcript remains valid.
+	 */
+	async pruneContextItems(items: readonly ContextItem[]): Promise<ContextPruneResult> {
+		const toolResultIds = new Set<string>();
+		const mentionPaths = new Map<string, Set<string>>();
+		const imageTokens = new Map<string, number>();
+		for (const item of items) {
+			for (const target of item.targets) {
+				if (target.kind === "toolResult") toolResultIds.add(target.entryId);
+				else if (target.kind === "images") imageTokens.set(target.entryId, target.tokens);
+				else {
+					const paths = mentionPaths.get(target.entryId) ?? new Set<string>();
+					paths.add(target.path);
+					mentionPaths.set(target.entryId, paths);
+				}
+			}
+		}
+
+		const result: ContextPruneResult = { entriesRewritten: 0, tokensFreed: 0 };
+		if (toolResultIds.size > 0) {
+			const config = this.#contextPruneConfig(getLatestCompactionEntry(this.#host.sessionManager.getBranch()));
+			const shaken = await this.shake("elide", { config, toolResultsOnly: true, entryIds: toolResultIds });
+			result.entriesRewritten += shaken.toolResultsDropped;
+			result.tokensFreed += shaken.tokensFreed;
+			result.artifactId = shaken.artifactId;
+		}
+		if (mentionPaths.size > 0 || imageTokens.size > 0) {
+			const attachments = await this.#pruneMentionsAndImages(mentionPaths, imageTokens);
+			result.entriesRewritten += attachments.entriesRewritten;
+			result.tokensFreed += attachments.tokensFreed;
+			result.artifactId ??= attachments.artifactId;
+		}
+		return result;
+	}
+
+	async #pruneMentionsAndImages(
+		mentionPaths: ReadonlyMap<string, ReadonlySet<string>>,
+		imageTokens: ReadonlyMap<string, number>,
+	): Promise<ContextPruneResult> {
+		const branchEntries = this.#host.sessionManager.getBranch();
+
+		interface MentionEdit {
+			index: number;
+			file: { path: string; content: string };
+		}
+		const mentionEdits: MentionEdit[] = [];
+		const imageEntries: Array<{ index: number; entry: SessionEntry }> = [];
+		const sections: string[] = [];
+		for (const [index, entry] of branchEntries.entries()) {
+			if (imageTokens.has(entry.id)) imageEntries.push({ index, entry });
+			const paths = mentionPaths.get(entry.id);
+			if (!paths || entry.type !== "message" || entry.message.role !== "fileMention") continue;
+			for (const file of entry.message.files) {
+				if (!paths.has(file.path) || file.content.length === 0 || file.content.startsWith(PRUNED_PREFIX)) continue;
+				mentionEdits.push({ index, file });
+				sections.push(`### ${file.path} (@file mention)`, "", file.content, "");
+			}
+		}
+		if (mentionEdits.length === 0 && imageEntries.length === 0) return { entriesRewritten: 0, tokensFreed: 0 };
+
+		let artifactId: string | undefined;
+		if (sections.length > 0) {
+			try {
+				artifactId = await this.#host.sessionManager.saveArtifact(sections.join("\n"));
+			} catch {
+				artifactId = undefined;
+			}
+		}
+
+		const snapshots = new Map<SessionEntry, SessionEntry>();
+		for (const { index } of mentionEdits) snapshots.set(branchEntries[index], structuredClone(branchEntries[index]));
+		for (const { entry } of imageEntries) snapshots.set(entry, structuredClone(entry));
+
+		let tokensFreed = 0;
+		const touched = new Set<string>();
+		for (const { index, file } of mentionEdits) {
+			const before = this.#tokenizer.countTokens(file.content);
+			const placeholder = artifactId
+				? `${PRUNED_PREFIX}~${before} tokens — recover: artifact://${artifactId} (${file.path})]`
+				: `${PRUNED_PREFIX}~${before} tokens]`;
+			file.content = placeholder;
+			tokensFreed += Math.max(0, before - this.#tokenizer.countTokens(placeholder));
+			touched.add(branchEntries[index].id);
+		}
+		for (const { entry } of imageEntries) {
+			if (this.#stripEntryImages(entry) === 0) continue;
+			tokensFreed += imageTokens.get(entry.id) ?? 0;
+			touched.add(entry.id);
+		}
+		for (const entry of branchEntries) {
+			if (touched.has(entry.id) && entry.type === "message") invalidateMessageCache(entry.message);
+		}
+		if (touched.size === 0) return { entriesRewritten: 0, tokensFreed: 0 };
+
+		try {
+			await this.#host.sessionManager.rewriteEntries();
+		} catch (error) {
+			for (const [entry, snapshot] of snapshots) Object.assign(entry, snapshot);
+			const sessionContext = this.#host.buildDisplaySessionContext();
+			this.#host.replaceMessagesFromSessionContext(sessionContext.messages);
+			throw error;
+		}
+		const sessionContext = this.#host.buildDisplaySessionContext();
+		this.#host.replaceMessagesFromSessionContext(sessionContext.messages);
+		this.#host.resetAdvisorRuntimes("context-prune");
+		this.#host.closeCodexProviderSessionsForHistoryRewrite();
+		return { entriesRewritten: touched.size, tokensFreed, artifactId };
+	}
+
 	/** Publish the model-only edits before rebasing the live provider and advisor runtimes. */
 	async #commitShake(
 		delta: ShakeDelta,
@@ -1337,6 +1527,19 @@ export class SessionMaintenance {
 			// A natively replayed turn measures 0 and keeps its thinking, as `/shake thinking` keeps it.
 			thinkingSavings: message => this.#thinkingSavings(message, wire) ?? 0,
 		});
+		if (opts.entryIds) {
+			// Only the selected tool results are eligible: every other result is protected from the planner.
+			const selectedCallIds = new Set<string>();
+			for (const entry of branchEntries) {
+				if (opts.entryIds.has(entry.id) && entry.type === "message" && entry.message.role === "toolResult") {
+					selectedCallIds.add(entry.message.toolCallId);
+				}
+			}
+			config.protectedTools = [
+				...config.protectedTools,
+				({ toolResult }) => !selectedCallIds.has(toolResult.toolCallId),
+			];
+		}
 
 		// Pre-check candidate eligibility before paying for Spotlight ranking or artifact allocation.
 		const probePlan = planProgressiveShake(branchEntries, this.#tokenizer, config, {

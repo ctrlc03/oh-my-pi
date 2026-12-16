@@ -4,7 +4,13 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	ToolApprovalDecision,
+} from "@oh-my-pi/pi-agent-core";
 import {
 	type EditStore,
 	type GrepMatch,
@@ -33,6 +39,7 @@ import { isScoutSpawnable } from "../task/spawn-policy";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
 import type { ToolSession } from ".";
 import { resolveToolTier } from "./approval";
+import { createPathRuleFilter, pathArgCandidates, searchRootApproval, searchRootCandidates } from "./path-rules";
 import { materializeReadUrlToFile, parseReadUrlTarget } from "./fetch";
 import { createFileRecorder, formatResultPath, resultSnapshotPath } from "./file-recorder";
 import { type FileMatchSection, formatFileMatches } from "./grouped-file-output";
@@ -483,7 +490,17 @@ export interface GrepToolOptions {
 
 export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails> {
 	readonly name = "grep";
-	readonly approval = searchPathTier;
+	readonly approval = (args: unknown): ToolApprovalDecision => {
+		const a = args as { path?: string | string[]; paths?: string | string[] };
+		const entries = toPathList(a.path ?? a.paths);
+		// Only a prompt gates a search root; denied paths are filtered from the results instead.
+		return searchRootApproval(
+			this.session,
+			"grep",
+			searchPathTier(args),
+			searchRootCandidates(entries.length > 0 ? entries : ["."]),
+		);
+	};
 	/**
 	 * `always-ask-cached` keys: every file and folder this grep searches, so a
 	 * folder grant recorded by a `read` covers a search of it and a search of one
@@ -843,6 +860,31 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					}
 					throw err;
 				}
+				// Denied (and unapproved prompt-gated) paths never reach the model: drop their matches here.
+				const pathFilter = createPathRuleFilter(
+					this.session,
+					this.name,
+					searchRootCandidates(scopedPaths.length > 0 ? scopedPaths : ["."]),
+				);
+				if (pathFilter) {
+					const scratchPaths = new Set([...archiveDisplayMap.keys(), ...materializedExternalPaths.values()]);
+					const visible = result.matches.filter(match => {
+						const abs = resolveSearchResultPath(searchPath, match.path);
+						if (abs.includes("://")) return true;
+						const archiveDisplay = archiveDisplayMap.get(abs);
+						if (archiveDisplay !== undefined)
+							return !pathArgCandidates(archiveDisplay).some(c => pathFilter.hides(c));
+						return scratchPaths.has(abs) || !pathFilter.hides(abs);
+					});
+					if (visible.length !== result.matches.length) {
+						result = {
+							...result,
+							matches: visible,
+							totalMatches: Math.max(0, result.totalMatches - (result.matches.length - visible.length)),
+							filesWithMatches: new Set(visible.map(match => match.path)).size,
+						};
+					}
+				}
 				// read and edit work on a notebook's cell projection, not its JSON: search
 				// that projection too, so line numbers, ranges and anchors agree with them.
 				// A notebook that cannot be projected keeps its JSON matches, unanchored.
@@ -1093,7 +1135,7 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 				const missingPathsNote =
 					missingPathsForNote.length > 0 ? `Skipped missing paths: ${missingPathsForNote.join(", ")}` : undefined;
 				const warningNote =
-					[missingPathsNote, archiveNote, oversizedNote, oversizedScanNote, binaryMatchNote]
+					[missingPathsNote, archiveNote, oversizedNote, oversizedScanNote, pathFilter?.note(), binaryMatchNote]
 						.filter((s): s is string => Boolean(s))
 						.join("\n") || undefined;
 				if (selectedMatches.length === 0) {

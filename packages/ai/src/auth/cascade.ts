@@ -9,6 +9,7 @@ import {
 } from "../auth-retry";
 import { getEnvApiKey, getEnvApiKeyName } from "../env-api-key";
 import * as AIError from "../error";
+import { assertProviderAllowedInPrivateMode } from "../private-mode";
 import { getProviderDefinition } from "../registry";
 import { assertProviderEnabled, providerPauseReason } from "../registry/oauth";
 import { AUTHENTICATED_SENTINEL, type ProviderDefinition } from "../registry/types";
@@ -373,6 +374,7 @@ export class KeyCascade implements KeysApi {
 		options?: AuthApiKeyOptions,
 	): Promise<ResolvedApiKey | undefined> {
 		assertProviderEnabled(provider);
+		assertProviderAllowedInPrivateMode(provider);
 		return this.#resolveForRequest(provider, sessionId, options);
 	}
 
@@ -404,6 +406,7 @@ export class KeyCascade implements KeysApi {
 	 * {@link KeyCascade.getWithCredential}, which surfaces it.
 	 */
 	async get(provider: string, sessionId?: string, options?: AuthApiKeyOptions): Promise<string | undefined> {
+		assertProviderAllowedInPrivateMode(provider);
 		try {
 			return (await this.#resolveForRequest(provider, sessionId, options))?.apiKey;
 		} catch (error) {

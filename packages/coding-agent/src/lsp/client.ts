@@ -353,6 +353,8 @@ export function isIdleClient(client: LspClient, now: number, timeoutMs: number):
 
 function hasConfiguredIdleTimeout(client?: LspClient): boolean {
 	if (idleTimeoutMs && idleTimeoutMs > 0) return true;
+	// The idle checker is a background path: it reads only already-loaded configuration, so a folder whose privacy
+	// prompt is still unanswered can never be touched from here.
 	if (client) {
 		const timeoutMs = getIdleTimeoutMs(client.cwd);
 		if (timeoutMs && timeoutMs > 0) return true;

@@ -30,31 +30,31 @@ describe("nested project roots", () => {
 
 	test("enables a server for files under a marker below the cwd", async () => {
 		const root = await project();
-		const config = loadConfig(root);
+		const config = await loadConfig(root);
 		expect(config.servers["xyz-ls"]).toBeUndefined();
 
-		const servers = getServersForFile(config, path.join(root, "apps", "web", "src", "main.xyz"));
+		const servers = await getServersForFile(config, path.join(root, "apps", "web", "src", "main.xyz"));
 		expect(servers.map(([name]) => name)).toEqual(["xyz-ls"]);
 		expect(config.servers["xyz-ls"]?.resolvedCommand).toBe(process.execPath);
 	});
 
 	test("names the missing marker when no ancestor has one", async () => {
 		const root = await project();
-		const config = loadConfig(root);
+		const config = await loadConfig(root);
 		const loose = path.join(root, "scripts", "loose.xyz");
 
-		expect(getServersForFile(config, loose)).toEqual([]);
-		expect(describeMissingServers(config, loose)).toContain("xyz-ls: no xyz.project");
+		expect(await getServersForFile(config, loose)).toEqual([]);
+		expect(await describeMissingServers(config, loose)).toContain("xyz-ls: no xyz.project");
 	});
 
 	test("finds a marker created in the cwd after the config loaded, for a relative path", async () => {
 		const root = await project();
-		const config = loadConfig(root);
+		const config = await loadConfig(root);
 		const loose = path.join("scripts", "loose.xyz");
-		expect(getServersForFile(config, loose)).toEqual([]);
+		expect(await getServersForFile(config, loose)).toEqual([]);
 
 		await Bun.write(path.join(root, "xyz.project"), "");
-		expect(getServersForFile(config, loose).map(([name]) => name)).toEqual(["xyz-ls"]);
+		expect((await getServersForFile(config, loose)).map(([name]) => name)).toEqual(["xyz-ls"]);
 	});
 
 	test("finds a marker above a cwd that is a project subdirectory", async () => {
@@ -62,9 +62,9 @@ describe("nested project roots", () => {
 		await Bun.write(path.join(root, "xyz.project"), "");
 		const cwd = path.join(root, "scripts");
 		await Bun.write(path.join(cwd, ".omp", "lsp.json"), JSON.stringify({ servers: { "xyz-ls": SERVER } }));
-		const config = loadConfig(cwd);
+		const config = await loadConfig(cwd);
 
-		expect(getServersForFile(config, path.join(cwd, "loose.xyz")).map(([name]) => name)).toEqual(["xyz-ls"]);
+		expect((await getServersForFile(config, path.join(cwd, "loose.xyz"))).map(([name]) => name)).toEqual(["xyz-ls"]);
 	});
 
 	test("serves a file outside the cwd once its project gains the server's marker", async () => {
@@ -76,13 +76,15 @@ describe("nested project roots", () => {
 			JSON.stringify({ servers: { "xyz-ls": SERVER, "abc-ls": other } }),
 		);
 		await Bun.write(path.join(root, "checkout", "abc.project"), "");
-		const config = loadConfig(path.join(root, "session"));
-		expect(getServersForFile(config, path.join(root, "checkout", "a.abc")).map(([name]) => name)).toEqual(["abc-ls"]);
+		const config = await loadConfig(path.join(root, "session"));
+		expect((await getServersForFile(config, path.join(root, "checkout", "a.abc"))).map(([name]) => name)).toEqual([
+			"abc-ls",
+		]);
 
 		const external = path.join(root, "checkout", "src", "main.xyz");
-		expect(describeMissingServers(config, external)).toContain("xyz-ls: no xyz.project");
+		expect(await describeMissingServers(config, external)).toContain("xyz-ls: no xyz.project");
 		await Bun.write(path.join(root, "checkout", "xyz.project"), "");
-		expect(getServersForFile(config, external).map(([name]) => name)).toEqual(["xyz-ls"]);
+		expect((await getServersForFile(config, external)).map(([name]) => name)).toEqual(["xyz-ls"]);
 	});
 
 	test("finds the marker above a file outside the cwd but never runs that project's local binary", async () => {
@@ -95,13 +97,13 @@ describe("nested project roots", () => {
 		);
 		await Bun.write(path.join(root, "a", "pyproject.toml"), "");
 		await Bun.write(path.join(root, "a", ".venv", "bin", "xyz-ls"), "");
-		const config = loadConfig(path.join(root, "session"));
+		const config = await loadConfig(path.join(root, "session"));
 		const external = path.join(root, "a", "src", "main.xyz");
 		const loose = path.join(root, "loose", "main.xyz");
 
 		// The marker is found (the reason is the binary, not the marker), and the project's `.venv` is not used.
-		expect(getServersForFile(config, external)).toEqual([]);
-		expect(describeMissingServers(config, external)).toContain("xyz-ls: `xyz-ls` not found on PATH");
-		expect(describeMissingServers(config, loose)).toContain("xyz-ls: no pyproject.toml");
+		expect(await getServersForFile(config, external)).toEqual([]);
+		expect(await describeMissingServers(config, external)).toContain("xyz-ls: `xyz-ls` not found on PATH");
+		expect(await describeMissingServers(config, loose)).toContain("xyz-ls: no pyproject.toml");
 	});
 });

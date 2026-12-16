@@ -100,6 +100,11 @@ export const commands: CommandEntry[] = [
 		help: commandHelp.completeHelp,
 	},
 	{
+		name: "codemap",
+		load: () => import("./commands/codemap").then(m => m.default),
+		help: commandHelp.codemapHelp,
+	},
+	{
 		name: "compress",
 		load: () => import("./commands/compress").then(m => m.default),
 		help: commandHelp.compressHelp,
@@ -339,6 +344,11 @@ export const commands: CommandEntry[] = [
 		name: "ttsr",
 		load: () => import("./commands/ttsr").then(m => m.default),
 		help: commandHelp.ttsrHelp,
+	},
+	{
+		name: "vm",
+		load: () => import("./commands/vm").then(m => m.default),
+		help: commandHelp.vmHelp,
 	},
 	{
 		name: "worktree",

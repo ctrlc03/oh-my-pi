@@ -470,9 +470,9 @@ async function runLspWritethrough(
 		return { finalContent, diagnostics: undefined };
 	}
 
-	const config = getConfig(cwd, options.sourcePolicy);
+	const config = await getConfig(cwd, options.sourcePolicy);
 	// Match extensions and nested root markers on the input path, as the lsp tool does.
-	const servers = getServersForFile(config, dst);
+	const servers = await getServersForFile(config, dst);
 
 	if (servers.length === 0) {
 		await commitFinalWrite();

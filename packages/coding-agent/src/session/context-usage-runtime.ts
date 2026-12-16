@@ -5,12 +5,14 @@ import {
 	computeContextBreakdown,
 	type CompactionBoundaries,
 	type ContextBreakdown,
+	type ContextRankedItem,
 	type ContextSavingsEstimate,
 } from "./context-usage";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { ScopeLike } from "../config/registry";
 import { cfgImagesEvictionStep } from "../modes/settings";
 import type { AgentSession } from "./agent-session";
+import type { ContextItem } from "./context-items";
 import { resolveSpeculationMethod } from "./compaction";
 import { estimateInlineSavings } from "./snapcompact-inline";
 import { resolveModelCompactionSettings } from "./model-compaction-threshold";
@@ -36,6 +38,20 @@ export function getSessionCompactionBoundaries(
 		contextWindow,
 		speculates ? resolveSpeculationLeadTokens(threshold) : undefined,
 	);
+}
+
+/** Rows of the "what fills the context" ranking `/context` shows by default. */
+export const CONTEXT_ITEM_ROWS = 12;
+
+/** Number the ranking (1-based, over the full list) and keep its top `limit` rows. */
+export function toRankedContextRows(items: readonly ContextItem[], limit: number): ContextRankedItem[] {
+	return items.slice(0, limit).map((item, index) => ({
+		rank: index + 1,
+		label: item.label,
+		tokens: item.tokens,
+		share: item.share,
+		prunable: item.targets.length > 0,
+	}));
 }
 
 /**
@@ -67,19 +83,27 @@ export function estimateSessionSnapcompactSavings(
 	});
 }
 
-/** Read host settings into the context breakdown, attaching a precomputed snapcompact savings estimate. */
+/**
+ * Read host settings into the context breakdown, attaching a precomputed snapcompact savings estimate and,
+ * when `items` is set, the ranking of the `items` largest context items.
+ */
 export function computeSessionContextBreakdown(
 	session: AgentSession,
 	snapcompact?: ContextSavingsEstimate,
+	items?: number,
 ): ContextBreakdown {
 	return computeContextBreakdown(session, {
 		compaction: resolveModelCompactionSettings(session.settings, session.model),
 		sourceRevision: session.settings.revision,
 		snapcompact,
+		items: items ? toRankedContextRows(session.getContextItems(), items) : undefined,
 	});
 }
 
 /** The breakdown with its snapcompact savings estimate, as `/context` shows it. */
-export async function computeSessionContextBreakdownWithSavings(session: AgentSession): Promise<ContextBreakdown> {
-	return computeSessionContextBreakdown(session, await estimateSessionSnapcompactSavings(session));
+export async function computeSessionContextBreakdownWithSavings(
+	session: AgentSession,
+	items?: number,
+): Promise<ContextBreakdown> {
+	return computeSessionContextBreakdown(session, await estimateSessionSnapcompactSavings(session), items);
 }

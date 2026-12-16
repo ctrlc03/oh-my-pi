@@ -83,6 +83,7 @@ pub mod pty;
 pub mod rawproc;
 pub mod shell;
 pub mod summary;
+pub mod symbols;
 pub mod task;
 #[cfg(test)]
 pub(crate) mod testing;

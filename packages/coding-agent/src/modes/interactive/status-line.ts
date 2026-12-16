@@ -26,9 +26,11 @@ import type { UsageReport } from "@oh-my-pi/pi-ai";
 import { getNextTimeBasedPricingTransition, getTimeBasedPricingPeriod } from "@oh-my-pi/pi-catalog/models";
 import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import { type Accessor, computed, type Signal, signal } from "@oh-my-pi/pi-tui";
 import { getActiveProfile, getProjectDir } from "@oh-my-pi/pi-utils";
 import type { AgentViewSession } from "../../session/agent-session-handle";
+import { cacheHitPct } from "../../session/transcript/cache-invalidation-marker";
 import { type AiuTotals, sessionAiu } from "../../session/aiu-billing";
 import { latestJobWidget } from "../../tools/details/job-widget";
 import {
@@ -48,6 +50,18 @@ import {
 	detectCodexResetFireworks,
 } from "../view-model/overlays/codex-reset-fireworks";
 import { codexResetSnapshot, quotaFromReports } from "./status-quota";
+
+/** Hit share of the newest assistant message that carried a prompt, so a lost prefix shows at once; empty before any. */
+function lastCacheHit(session: AgentViewSession): Pick<StatusFacts, "lastCacheHitPct"> {
+	const messages = session.state.messages;
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message?.role !== "assistant") continue;
+		const pct = cacheHitPct(message.usage);
+		if (pct !== undefined) return { lastCacheHitPct: pct };
+	}
+	return {};
+}
 
 /** Least time between the starts of two git/jj reads asked for by run starts, turn ends and user commands. */
 const VCS_READ_INTERVAL_MS = 5_000;
@@ -114,6 +128,8 @@ export interface StatusModes {
 	recording?: boolean;
 	pinned?: boolean;
 	subagentTreeCost?: number;
+	/** Active agent profile other than the default; undefined for the default profile. */
+	agentProfile?: string;
 	/** AI credits of the subagent tree, from the same roll-up as {@link subagentTreeCost}. */
 	subagentTreeAiu?: AiuTotals;
 	vibeWorkerTokenRate?: () => number | null;
@@ -776,6 +792,8 @@ export class SessionStatusLine implements StatusLineModel {
 			...(modes.pinned ? { pinned: true } : {}),
 			...(this.#focusedAgentId ? { focusedAgentId: this.#focusedAgentId } : {}),
 			...(getActiveProfile() ? { profile: getActiveProfile() } : {}),
+			...(modes.agentProfile ? { agentProfile: modes.agentProfile } : {}),
+			...(isPrivateModeActive() ? { privateSession: true } : {}),
 			usage: {
 				input: stats.input,
 				output: stats.output,
@@ -830,6 +848,7 @@ export class SessionStatusLine implements StatusLineModel {
 			...(this.#awaiting() ? { awaitingAnswer: true } : {}),
 			...(this.#focusedAgentId === undefined ? { treePosition: this.#treePosition() } : {}),
 			...(this.#quota() ? { quota: this.#quota() } : {}),
+			...(segments.includes("cache_last") ? lastCacheHit(session) : {}),
 			hooks: [...this.#hooks()].sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => text),
 		};
 	}

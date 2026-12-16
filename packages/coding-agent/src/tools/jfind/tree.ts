@@ -20,6 +20,8 @@ export interface FileEntry {
 	/** Root-relative display path with `/` separators; a file root's own {@link path}. */
 	rel: string;
 	size: number;
+	/** Modification time in ms since the epoch when the walker reported one. */
+	mtimeMs?: number;
 }
 
 /** Validated `find` scope: a directory to walk, or one file searched alone. */
@@ -195,6 +197,8 @@ export interface ListFilesOptions {
 	/** Filesystem URL roots and their entries resolve through. */
 	filesystem: natives.ShellFilesystem;
 	signal?: AbortSignal;
+	/** Whether a file (absolute host path or internal URL) may be listed; `tools.pathRules` plugs in here. */
+	visible?: (filePath: string) => boolean;
 }
 
 /**
@@ -205,7 +209,7 @@ export interface ListFilesOptions {
  */
 export async function listFiles(root: SearchRoot, options: ListFilesOptions): Promise<FileEntry[]> {
 	if (root.type === "file") {
-		return eligibleFile(path.basename(root.path), root.size, true)
+		return eligibleFile(path.basename(root.path), root.size, true) && (options.visible?.(root.path) ?? true)
 			? [{ path: root.path, rel: root.path, size: root.size }]
 			: [];
 	}
@@ -227,7 +231,14 @@ export async function listFiles(root: SearchRoot, options: ListFilesOptions): Pr
 	for (const match of result.matches) {
 		const size = match.size ?? 0;
 		if (!eligibleFile(match.path, size, options.includeHidden)) continue;
-		entries.push({ path: resolveSearchResultPath(root.path, match.path), rel: match.path, size });
+		const filePath = resolveSearchResultPath(root.path, match.path);
+		if (options.visible && !options.visible(filePath)) continue;
+		entries.push({
+			path: filePath,
+			rel: match.path,
+			size,
+			mtimeMs: match.mtime,
+		});
 	}
 	entries.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 	return entries;

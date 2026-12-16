@@ -1,5 +1,12 @@
 import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
+import * as path from "node:path";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	ToolApprovalDecision,
+} from "@oh-my-pi/pi-agent-core";
 import type { ToolExample } from "@oh-my-pi/pi-ai";
 import { type AstFindMatch, type AstFindOptions, type AstFindResult, astGrep } from "@oh-my-pi/pi-natives";
 import { prompt, untilAborted } from "@oh-my-pi/pi-utils";
@@ -22,9 +29,11 @@ import { materializeReadUrlToFile, parseReadUrlTarget } from "./fetch";
 import { formatResultPath, resultSnapshotPath } from "./file-recorder";
 import { type FileMatchSection, formatFileMatches } from "./grouped-file-output";
 import { formatMatchLine } from "./match-line-format";
+import { createPathRuleFilter, searchRootApproval, searchRootCandidates } from "./path-rules";
 import {
 	parseSearchPath,
 	relativeSearchResultPath,
+	resolveSearchResultPath,
 	resolveTargetResultPath,
 	resolveToolSearchScope,
 	searchPathTier,
@@ -117,7 +126,16 @@ async function runMultiTargetAstGrep(
 
 export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolDetails> {
 	readonly name = "ast_grep";
-	readonly approval = searchPathTier;
+	readonly approval = (args: unknown): ToolApprovalDecision => {
+		const entries = toPathList((args as { path?: string | string[] } | null)?.path);
+		// Only a prompt gates a search root; denied paths are filtered from the results instead.
+		return searchRootApproval(
+			this.session,
+			"ast_grep",
+			searchPathTier(args),
+			searchRootCandidates(entries.length > 0 ? entries : ["."]),
+		);
+	};
 	/** `always-ask-cached` keys: the tree (or file) of every root it searches, as `grep` reports them. */
 	readonly approvalCacheTargets = (args: unknown): readonly string[] | undefined =>
 		searchApprovalCacheTargets(
@@ -195,8 +213,10 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 				tier: resolveToolTier(this, params),
 			});
 			const filesystem = urlFilesystem.shellFilesystem();
+			const rawPaths = scopedPaths.length > 0 ? scopedPaths : ["."];
+			const materializedUrlPaths = new Set<string>();
 			const { searchPath, scopePath, isDirectory, multiTargets, globFilter } = await resolveToolSearchScope({
-				rawPaths: scopedPaths.length > 0 ? scopedPaths : ["."],
+				rawPaths,
 				cwd: this.session.cwd,
 				internalUrlAction: "search",
 				filesystem: urlFilesystem,
@@ -208,17 +228,35 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 						{ path: target.path, raw: isRawSelector(target.sel) },
 						signal,
 					);
+					materializedUrlPaths.add(path.resolve(materialized.path));
 					return { sourcePath: materialized.path, immutable: true };
 				},
 			});
 
 			if (params.lang) await ensureGrammar({ lang: params.lang });
 			const base: AstFindOptions = { patterns: [pattern], lang: params.lang, includeMeta: true, signal, filesystem };
-			const result = await rerunWithGrammars(() =>
+			const rawResult = await rerunWithGrammars(() =>
 				multiTargets
 					? runMultiTargetAstGrep(multiTargets, base, searchPath, skip)
 					: astGrep({ ...base, path: searchPath, glob: globFilter, offset: skip }),
 			);
+			// Denied (and unapproved prompt-gated) paths never reach the model: drop their matches.
+			const pathFilter = createPathRuleFilter(this.session, this.name, searchRootCandidates(rawPaths));
+			let result = rawResult;
+			if (pathFilter) {
+				const visible = rawResult.matches.filter(match => {
+					const abs = resolveSearchResultPath(searchPath, match.path);
+					return abs.includes("://") || materializedUrlPaths.has(abs) || !pathFilter.hides(abs);
+				});
+				if (visible.length !== rawResult.matches.length) {
+					result = {
+						...rawResult,
+						matches: visible,
+						totalMatches: Math.max(0, rawResult.totalMatches - (rawResult.matches.length - visible.length)),
+						filesWithMatches: new Set(visible.map(match => match.path)).size,
+					};
+				}
+			}
 
 			const normalizedParseErrors = (result.parseErrors ?? []).map(
 				error => error.match(/^.+: (.+: parse error \(syntax tree contains error nodes\))$/)?.[1] ?? error,
@@ -244,6 +282,8 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 			const notes: string[] = [];
 			if (cappedParseErrors.length) notes.push(formatParseErrors(cappedParseErrors, parseErrorsTotal).join("\n"));
 			if (result.missingGrammars?.length) notes.push(missingGrammarsNote(result.missingGrammars));
+			const omittedPathsNote = pathFilter?.note();
+			if (omittedPathsNote) notes.push(omittedPathsNote);
 
 			if (result.matches.length === 0) {
 				const noMatchMessage = cappedParseErrors.length

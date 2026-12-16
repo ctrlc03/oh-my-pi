@@ -2,6 +2,7 @@ import { parseFrontmatter } from "@oh-my-pi/pi-utils";
 import { slashCommandCapability } from "../capability/slash-command";
 import { slashCommandFrontmatterDisplay } from "./inventory/inspector-model";
 import type { EffectiveExtensionRoots } from "../capability/types";
+import type { CommandOrigin, CommandShellExpansion } from "../config/command-shell";
 import { renderArgTemplate, templateDescription } from "../config/prompt-templates";
 import type { SlashCommand } from "../discovery";
 import { loadCapability } from "../discovery";
@@ -38,7 +39,7 @@ export interface FileSlashCommand {
 	side?: boolean;
 	source: string; // e.g., "via Claude Code (User)"
 	/** Source metadata for display */
-	_source?: { providerName: string; level: "user" | "project" | "native" };
+	_source?: { provider: string; providerName: string; level: "user" | "project" | "native" };
 }
 
 const EMBEDDED_SLASH_COMMANDS = EMBEDDED_COMMAND_TEMPLATES;
@@ -92,7 +93,7 @@ export async function loadSlashCommands(options: LoadSlashCommandsOptions = {}):
 			content: body,
 			source: sourceStr,
 			...(side || cmd.side === true ? { side: true } : {}),
-			_source: { providerName: cmd._source.providerName, level: cmd.level },
+			_source: { provider: cmd._source.provider, providerName: cmd._source.providerName, level: cmd.level },
 		};
 	});
 
@@ -119,6 +120,19 @@ export async function loadSlashCommands(options: LoadSlashCommandsOptions = {}):
 	return fileCommands;
 }
 
+/** Providers whose commands come from installed third-party packages rather than the user's own command directories. */
+const PACKAGE_COMMAND_PROVIDERS: Record<string, true> = { "claude-plugins": true, "omp-plugins": true };
+
+/**
+ * Whose text a command is: `user` for the user's own command directories (and bundled commands), `project` for
+ * anything a repository or an installed plugin supplies. Shell in a `project` command needs `commands.shellExpansion: all`.
+ */
+function commandOrigin(command: FileSlashCommand): CommandOrigin {
+	const source = command._source;
+	if (!source) return "user";
+	return source.level === "project" || Object.hasOwn(PACKAGE_COMMAND_PROVIDERS, source.provider) ? "project" : "user";
+}
+
 /**
  * Split a `/name args` invocation into the file-command name (the whole first token,
  * so namespaced `/plugin:cmd` stays intact) and its raw argument string.
@@ -130,18 +144,36 @@ export function parseFileSlashInvocation(text: string): { name: string; args: st
 	return { name: text.slice(1, spaceIndex), args: text.slice(spaceIndex + 1) };
 }
 
-/** Render a file command's template with `argsString`. Throws on a malformed template. */
-export function renderFileSlashCommand(command: FileSlashCommand, argsString: string): string {
-	return renderArgTemplate(command.content, parseCommandArgs(argsString), `/${command.name}`);
+/**
+ * Render a file command's template with `argsString`. Throws on a malformed template.
+ *
+ * With `shell`, `!`cmd`` snippets are captured as placeholders for the caller to resolve
+ * (see {@link CommandShellExpansion}); without it they stay as written.
+ */
+export function renderFileSlashCommand(
+	command: FileSlashCommand,
+	argsString: string,
+	shell?: CommandShellExpansion,
+): string {
+	const args = parseCommandArgs(argsString);
+	const content = shell?.capture(command.content, args, commandOrigin(command), command.name) ?? command.content;
+	return renderArgTemplate(content, args, `/${command.name}`, command.content);
 }
 
 /**
  * Expand a slash command if it matches a file-based command.
  * Returns the expanded content or the original text if not a slash command.
+ *
+ * With `shell`, `!`cmd`` snippets are captured as placeholders for the caller to resolve
+ * (see {@link CommandShellExpansion}); without it they stay as written.
  */
-export function expandSlashCommand(text: string, fileCommands: readonly FileSlashCommand[]): string {
+export function expandSlashCommand(
+	text: string,
+	fileCommands: readonly FileSlashCommand[],
+	shell?: CommandShellExpansion,
+): string {
 	const invocation = parseFileSlashInvocation(text);
 	if (!invocation) return text;
 	const command = fileCommands.find(cmd => cmd.name === invocation.name);
-	return command ? renderFileSlashCommand(command, invocation.args) : text;
+	return command ? renderFileSlashCommand(command, invocation.args, shell) : text;
 }

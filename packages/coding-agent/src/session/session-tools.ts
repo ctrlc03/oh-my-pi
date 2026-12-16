@@ -385,6 +385,13 @@ function coalesceNameDelta(
 	return next.added.size > 0 || next.removed.size > 0 ? next : undefined;
 }
 
+/** Equal digests mean equal prompt blocks; the request ledger's `system-prompt` miss cause compares them. */
+export function systemPromptDigest(blocks: readonly string[]): string {
+	let hash = BigInt(blocks.length);
+	for (const block of blocks) hash = Bun.hash.wyhash(block, hash);
+	return hash.toString(16);
+}
+
 /** Whether two prompts carry the same blocks in the same order. */
 export function samePromptBlocks(left: readonly string[], right: readonly string[]): boolean {
 	return left.length === right.length && left.every((block, index) => block === right[index]);
@@ -727,6 +734,10 @@ export class SessionTools {
 	#stepNoticesDue = false;
 	/** Full enabled set, including tools demoted from the model-visible surface. */
 	#enabledToolNames = new Set<string>();
+	/** Agent-profile filter applied to every tool selection until cleared. */
+	#toolFilter: ((names: string[]) => string[]) | undefined;
+	/** Names the filter removed, offered back to the next filter (or restored when it is cleared). */
+	#filteredOutToolNames = new Set<string>();
 	/** Enabled MCP tools presented only as eval namespace methods: neither top-level nor a tool command. */
 	#evalBoundNames = new Set<string>();
 	/** Enabled mountable tools presented top-level only because `bash`, the command transport, is not enabled. */
@@ -1801,9 +1812,13 @@ export class SessionTools {
 	async #applyActiveToolsByName(toolNames: string[], foldCause?: string, signal?: AbortSignal): Promise<void> {
 		const force = foldCause !== undefined;
 		signal?.throwIfAborted();
-		// Special tools are never selected: their presentation follows the command
-		// transport and whether each has something to act on.
 		toolNames = normalizeToolNames(toolNames).filter(name => !SPECIAL_TOOL_NAMES.has(name));
+		if (this.#toolFilter) {
+			const kept = this.#toolFilter(toolNames);
+			const keptNames = new Set(kept);
+			for (const name of toolNames) if (!keptNames.has(name)) this.#filteredOutToolNames.add(name);
+			toolNames = kept;
+		}
 		// Goal mode may have been enabled after session creation, leaving the
 		// registry without `goal`. Register it before resolving the selection so
 		// `#enterGoalMode`'s `[...tools, "goal"]` request is honored instead of
@@ -2941,6 +2956,28 @@ export class SessionTools {
 	}
 
 	/**
+	 * Installs (or with `undefined` removes) a filter every later tool selection passes through, so
+	 * tools enabled afterwards (MCP connections, discovery) obey it too, and re-applies the current
+	 * selection. Tools a previous filter removed are offered to the new one. Resolves true once the
+	 * selection was re-applied.
+	 */
+	setToolFilter(filter: ((names: string[]) => string[]) | undefined): Promise<boolean> {
+		return this.runToolRegistryMutation(async () => {
+			const candidates = normalizeToolNames([...this.getEnabledToolNames(), ...this.#filteredOutToolNames]);
+			this.#filteredOutToolNames.clear();
+			this.#toolFilter = filter;
+			// Fold the head now: the filter changed which tools the model sees, not just their names.
+			await this.#applyToolPresentation(
+				candidates,
+				this.#toolCommands?.mountedNames ?? new Set(),
+				undefined,
+				"tool-filter",
+			);
+			return true;
+		});
+	}
+
+	/**
 	 * Restore an enabled tool set with its exact top-level versus tool command partition.
 	 *
 	 * Both inputs are required because {@link setActiveToolsByName} only receives the
@@ -2999,13 +3036,14 @@ export class SessionTools {
 		normalized: string[],
 		mounted: ReadonlySet<string>,
 		signal?: AbortSignal,
+		foldCause?: string,
 	): Promise<void> {
 		const previousRuntimeSelectedToolNames = this.#runtimeSelectedToolNames;
 		this.#runtimeSelectedToolNames = new Set(
 			normalized.filter(name => !mounted.has(name) && !this.#transportDemotedNames.has(name)),
 		);
 		try {
-			await this.#applyActiveToolsByName(normalized, undefined, signal);
+			await this.#applyActiveToolsByName(normalized, foldCause, signal);
 		} catch (error) {
 			this.#runtimeSelectedToolNames = previousRuntimeSelectedToolNames;
 			throw error;

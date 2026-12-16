@@ -7,6 +7,7 @@
  * setters receive runtime dependencies through {@link ParseDeps}.
  */
 
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import { isServiceTierOpenAISettingValue, SERVICE_TIER_OPENAI_VALUES } from "../config/service-tier";
 import { parseMaxFps } from "../config/frame-rate";
 import { parseMotionMode } from "../config/motion-presets";
@@ -16,6 +17,7 @@ import type { ApprovalMode } from "../tools/approval";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { Args, Mode } from "./args";
 import { PREPAINT_MODES, parsePrepaintMode } from "./prepaint";
+import { parseUsdAmount } from "../session/budget";
 import { CliUsageError } from "./usage-error";
 
 /** Runtime dependencies `args.ts` injects into the setters that validate input. */
@@ -98,6 +100,8 @@ const BOOLEAN_FIELDS = {
 	"--no-judge": "noJudge",
 	"--no-spotlight": "noSpotlight",
 	"--offline": "offline",
+	/** Start a new session whose model requests are limited to `private.providers`. */
+	"--private": "private",
 	"--hide-thinking": "hideThinking",
 	"--advisor": "advisor",
 	/** Print mode: wake the session with background-job results before exiting, even when `async.printWake` is off. */
@@ -198,8 +202,8 @@ function parseMaxTimeSeconds(value: string): number {
 }
 
 function parseCostUsd(value: string, flag: string): number {
-	const usd = Number(value.trim());
-	if (Number.isFinite(usd) && usd > 0) return usd;
+	const usd = parseUsdAmount(value);
+	if (usd !== undefined) return usd;
 	throw new CliUsageError(
 		`Invalid ${flag} value: ${JSON.stringify(value)}. Expected a positive USD amount, e.g. 0.50.`,
 	);
@@ -218,7 +222,9 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
 	}),
 	"--max-time": assign("maxTime", parseMaxTimeSeconds),
 	"--warn-cost": assign("warnCost", parseCostUsd),
-	"--max-cost": assign("maxCost", parseCostUsd),
+	"--max-cost": (result, value, flag) => {
+		result.maxCost = parseCostUsd(value, flag);
+	},
 	"--service-tier": assign("serviceTier", value => {
 		if (isServiceTierOpenAISettingValue(value)) return value;
 		throw new CliUsageError(
@@ -366,5 +372,7 @@ export function restartArgv(
 		kept.push(arg);
 		if (consumesNext) kept.push(argv[++i]);
 	}
+	// A private process relaunches private even when privacy came from a resumed session, not the flag.
+	if (isPrivateModeActive() && !kept.includes("--private")) kept.push("--private");
 	return kept;
 }

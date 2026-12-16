@@ -62,6 +62,9 @@ import { applyDirenvPreflight, type BashResult, executeBash, sessionShellEnv } f
 import { BASH_SESSION_ENV, bashSessionTag } from "../exec/session-processes";
 import { shellMounts, shellProcessCommand } from "../exec/shell-process";
 import { backgroundJobToolContext, createToolCommandHandler, toolCommandNames } from "../exec/tool-command-host";
+import { highStakesDecision } from "../high-stakes/gate";
+import { parseEscalation, prepareSandboxRun, type SandboxEscalation, sandboxEscalationDecision } from "../sandbox/run";
+import { effectiveSandboxMode } from "../sandbox/settings";
 import { InternalUrlRouter } from "../internal-urls";
 import { sessionResolveContext } from "../internal-urls/context";
 import {
@@ -138,6 +141,67 @@ import { sessionShellSpeech } from "../tts/shell-speech";
 import { nativeShapingOff, shapeToolText, shapingExperiment } from "../spotlight";
 import { SPOTLIGHT_FULL_OUTPUT_MAX_BYTES } from "../spotlight/types";
 import type { SpotlightDetails } from "./details/spotlight";
+
+/** Shell control characters: any of them outside quotes makes a command compound or shell-controlled. */
+const BASH_APPROVAL_SHELL_CONTROL_CHARS: Record<string, true> = {
+	"\n": true,
+	"\r": true,
+	";": true,
+	"&": true,
+	"|": true,
+	"<": true,
+	">": true,
+	"`": true,
+	$: true,
+	"(": true,
+	")": true,
+};
+
+const BASH_APPROVAL_REINTERPRETED_ARGUMENT_RE = /(?:^|[ \t])(?:-[^- \t]*[ce]|--(?:command|eval))(?:[= \t]|$)/u;
+
+export function hasBashApprovalShellControl(command: string): boolean {
+	let quote: "'" | '"' | undefined;
+	let hasReinterpretableShellControl = false;
+	for (let i = 0; i < command.length; i++) {
+		const ch = command[i];
+		if (quote === "'") {
+			if (ch === "'") {
+				quote = undefined;
+			} else if (Object.hasOwn(BASH_APPROVAL_SHELL_CONTROL_CHARS, ch)) {
+				hasReinterpretableShellControl = true;
+			}
+			continue;
+		}
+		if (ch === "\\") {
+			const escaped = command[i + 1];
+			if (escaped && Object.hasOwn(BASH_APPROVAL_SHELL_CONTROL_CHARS, escaped)) {
+				hasReinterpretableShellControl = true;
+			}
+			i++;
+			continue;
+		}
+		if (quote === '"') {
+			if (ch === '"') {
+				quote = undefined;
+				continue;
+			}
+			// Expansion is active inside double quotes even in the original line.
+			if (ch === "`" || ch === "$") return true;
+			// Other control characters are literal here but become executable if a
+			// `-c`/`-e` option reinterprets the argument through another shell.
+			if (Object.hasOwn(BASH_APPROVAL_SHELL_CONTROL_CHARS, ch)) hasReinterpretableShellControl = true;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			continue;
+		}
+		if (Object.hasOwn(BASH_APPROVAL_SHELL_CONTROL_CHARS, ch)) return true;
+	}
+	// Options such as `git -c alias.x='!...'` and `sh -c "..."` reinterpret
+	// otherwise literal quoted or escaped arguments as executable code.
+	return hasReinterpretableShellControl && BASH_APPROVAL_REINTERPRETED_ARGUMENT_RE.test(command);
+}
 
 const BASH_PATTERN_APPROVAL_VALUES = new Set(["allow", "deny", "prompt"]);
 
@@ -234,7 +298,7 @@ export const CRITICAL_BASH_PATTERNS = [
 	/\bnc\b[^|;]*\s-[a-zA-Z]*[ec][a-zA-Z]*\s/i, // `nc -e` / `nc -c`.
 ] as const;
 
-function normalizeBashApprovalPattern(value: string): string {
+export function normalizeBashApprovalPattern(value: string): string {
 	return value.trim().replace(/\s+/gu, " ");
 }
 
@@ -293,7 +357,7 @@ function getBashApprovalPatternRules(value: unknown): BashApprovalPatternRule[] 
 		.filter((rule): rule is BashApprovalPatternRule => !!rule);
 }
 
-function commandMatchesBashApprovalPattern(command: string, pattern: string): boolean {
+export function commandMatchesBashApprovalPattern(command: string, pattern: string): boolean {
 	const normalizedCommand = normalizeBashApprovalPattern(command);
 	if (normalizedCommand.length === 0) return false;
 	return bashApprovalPatternMatches(pattern, normalizedCommand);
@@ -336,6 +400,11 @@ function commandSegmentMatchesBashApprovalPattern(
 	if (normalizedCommand.length === 0) return false;
 	if (bashApprovalPatternMatches(pattern, normalizedCommand)) return true;
 	return restrictionSegments.some(segment => bashApprovalPatternMatches(pattern, segment));
+}
+
+/** Whether `pattern` matches `command` or any single segment of it; the saved-grant counterpart of the `bash.patterns` deny/prompt match. */
+export function commandAnySegmentMatchesBashApprovalPattern(command: string, pattern: string): boolean {
+	return commandSegmentMatchesBashApprovalPattern(command, pattern, fallbackBashRestrictionSegments(command));
 }
 
 function isSimpleAllowEligible(
@@ -572,7 +641,24 @@ const bashSchemaWithService = bashSchemaBase.merge({
 // offered it; services keep it, since the daemon gives them a terminal of their own.
 const bashSchemaBaseNoPty = bashSchemaBase.omit("pty");
 
-type BashToolSchema = typeof bashSchemaBase | typeof bashSchemaWithService | typeof bashSchemaBaseNoPty;
+/** Fields added while `sandbox.mode` is on: a request to run one command with more access. */
+const sandboxEscalationFields = type({
+	"escalate?": type("string").describe(
+		"Shell sandbox only: `network` runs this one command with network access, `full` runs it unsandboxed. Requires `justification`; the user must approve.",
+	),
+	"justification?": type("string").describe("Why the command needs the escalation"),
+});
+const bashSchemaBaseSandbox = bashSchemaBase.and(sandboxEscalationFields);
+const bashSchemaWithServiceSandbox = bashSchemaWithService.and(sandboxEscalationFields);
+const bashSchemaBaseNoPtySandbox = bashSchemaBaseNoPty.and(sandboxEscalationFields);
+
+type BashToolSchema =
+	| typeof bashSchemaBase
+	| typeof bashSchemaWithService
+	| typeof bashSchemaBaseNoPty
+	| typeof bashSchemaBaseSandbox
+	| typeof bashSchemaWithServiceSandbox
+	| typeof bashSchemaBaseNoPtySandbox;
 
 export interface BashToolInput {
 	command: string;
@@ -582,6 +668,8 @@ export interface BashToolInput {
 	/** Report matching output lines after promotion, or while a named service runs. */
 	notify?: string;
 	pty?: boolean;
+	escalate?: string;
+	justification?: string;
 }
 
 const PTY_BOARD_COMMAND_MAX = 60;
@@ -928,7 +1016,12 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		return isToolCommandLine(command, new Set(toolCommandNames(this.session)));
 	}
 
-	readonly approval = (args: unknown, ctx?: AgentToolContext, query?: ToolApprovalQuery): ToolApprovalDecision => {
+	/** Bash-pattern and critical-command policy; {@link approval} layers sandbox escalation on top. */
+	readonly #patternApproval = (
+		args: unknown,
+		ctx?: AgentToolContext,
+		query?: ToolApprovalQuery,
+	): ToolApprovalDecision => {
 		const input = (args ?? {}) as Partial<BashToolInput>;
 		const rawCommand = input.command;
 		const command = typeof rawCommand === "string" ? rawCommand : "";
@@ -1029,6 +1122,27 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		}
 		if (decision.kind === "allow") return { tier: "write", policy: "allow" };
 		return "exec";
+	};
+	readonly approval = (args: unknown, ctx?: AgentToolContext, query?: ToolApprovalQuery): ToolApprovalDecision => {
+		// A high-stakes refusal comes first and is not lifted by an escalation, a pattern `allow` or the approval mode.
+		const { command } = args as Partial<BashToolInput>;
+		const sessionCwd = this.session.cwd;
+		// The directory a leading `cd <dir> && …` moves into: git aliases resolve there.
+		const leadingCd = typeof command === "string" ? extractLeadingCdTarget(command) : null;
+		const stakes = highStakesDecision({
+			cwd: sessionCwd,
+			commandCwd:
+				leadingCd && !leadingCd.path.includes("://")
+					? resolveShellDirectory(leadingCd.path, sessionCwd)
+					: undefined,
+			agentDir: this.session.settings.getAgentDir(),
+			command: typeof command === "string" ? command : undefined,
+		});
+		if (stakes) return stakes;
+		const decision = this.#patternApproval(args, ctx, query);
+		if (typeof decision !== "string" && decision.policy === "deny") return decision;
+		const { escalate, justification } = args as Partial<BashToolInput>;
+		return sandboxEscalationDecision(this.session.settings, escalate, justification) ?? decision;
 	};
 	/**
 	 * `bash.patterns` rules and env allowlist for the session (`session`) and for the operator layers
@@ -1140,11 +1254,18 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 	readonly formatApprovalDetails = (args: unknown): string[] => {
 		const rawCommand = (args as Partial<BashToolInput>).command;
 		const command = typeof rawCommand === "string" ? rawCommand : "(missing)";
-		if (typeof rawCommand === "string") {
-			const compound = this.#formatCompoundApprovalDetails(command);
-			if (compound) return compound;
+		const details = (typeof rawCommand === "string" ? this.#formatCompoundApprovalDetails(command) : null) ?? [
+			`Command: ${truncateForPrompt(command)}`,
+		];
+		const { escalate, justification } = args as Partial<BashToolInput>;
+		const escalation = parseEscalation(escalate);
+		if (escalation) {
+			details.push(`Sandbox escalation: ${escalation}`);
+			if (typeof justification === "string" && justification.trim()) {
+				details.push(`Justification: ${truncateForPrompt(justification.trim(), 500)}`);
+			}
 		}
-		return [`Command: ${truncateForPrompt(command)}`];
+		return details;
 	};
 	readonly label = "Bash";
 	readonly loadMode = "essential";
@@ -1190,8 +1311,10 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 	#cappedParams?: { variant: BashToolSchema; maxTimeout: number; schema: BashToolSchema };
 
 	#schemaVariant(): BashToolSchema {
-		if (this.#launchEnabled) return bashSchemaWithService;
-		return this.#ptyAvailable ? bashSchemaBase : bashSchemaBaseNoPty;
+		const sandboxed = effectiveSandboxMode(this.session.settings) !== "off";
+		if (this.#launchEnabled) return sandboxed ? bashSchemaWithServiceSandbox : bashSchemaWithService;
+		if (this.#ptyAvailable) return sandboxed ? bashSchemaBaseSandbox : bashSchemaBase;
+		return sandboxed ? bashSchemaBaseNoPtySandbox : bashSchemaBaseNoPty;
 	}
 
 	/** Whether `o2ctl mcp` is served: the session has MCP. */
@@ -1377,6 +1500,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			sanitizeOutput?: (text: string) => string;
 			/** `urlmap` commands for the session's URL paths ({@link shellMounts}). */
 			mounts: string;
+			/** The command as the shell runs it: `command` wrapped for the sandbox when `sandbox.mode` is on. */
+			shellCommand: string;
 		},
 	): Promise<BashInteractiveResult> {
 		const seed = await this.#sessionSeed(run.sessionId, run.hostCwd, run.signal);
@@ -1388,7 +1513,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			if (source !== undefined) await fs.promises.writeFile(source, script, { mode: 0o600 });
 			return await runInteractiveBashPty(ui, {
 				command: run.sanitizeOutput?.(run.command) ?? run.command,
-				...shellProcessCommand({ command: run.command, source, cwd: run.urlCwd }),
+				...shellProcessCommand({ command: run.shellCommand, source, cwd: run.urlCwd }),
 				cwd: run.hostCwd,
 				env: { ...seed.env, ...run.sessionEnv },
 				timeoutMs: run.timeoutMs,
@@ -1707,6 +1832,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		onUpdate?: AgentToolUpdateCallback<BashToolDetails>;
 		/** Approval tier bounding the job's URL filesystem. */
 		approvalTier: ToolTier;
+		/** Sandbox escalation the model requested (approved before the call ran). */
+		escalation?: SandboxEscalation;
 		/** Session the call started in; its shell, even if the session changes before the job runs. */
 		sessionId: string | undefined;
 		/** That session's identity for the command (see {@link BashTool.#sessionEnv}). */
@@ -1854,6 +1981,11 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						}),
 						signal: runSignal,
 						gitGuard: cfgBashGitGuard.get(this.session.settings),
+						sandbox: {
+							settings: this.session.settings,
+							additionalDirectories: this.session.additionalDirectories,
+							escalation: options.escalation,
+						},
 						ovnfs: ovnfsCommand(this.session.settings),
 						// Bound to the job's own signal: the job outlives the call that started it.
 						filesystem: this.#urlFilesystem(
@@ -2008,6 +2140,22 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		};
 	}
 
+	/**
+	 * Wrap `command` for the sandbox on the backends that bypass `executeBash` (services, PTY,
+	 * client terminal). `executeBash` wraps its own commands.
+	 */
+	#prepareSandboxRun(command: string, cwd: string, escalation: SandboxEscalation | undefined, tty = false) {
+		return prepareSandboxRun({
+			command,
+			cwd,
+			settings: this.session.settings,
+			additionalDirectories: this.session.additionalDirectories,
+			escalation,
+			tty,
+			shell: this.session.settings.getShellConfig(),
+		});
+	}
+
 	async execute(
 		toolCallId: string,
 		input: BashToolInput,
@@ -2043,6 +2191,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			ready: rawReady,
 			notify: rawNotify,
 			pty,
+			escalate: rawEscalate,
 		}: BashToolInput,
 		ran: { cwd?: string; cdSeparator?: ";" },
 		signal?: AbortSignal,
@@ -2177,6 +2326,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		// instead of the cached pre-mutation snapshot.
 		invalidateGithubCacheForBashCommand(command);
 
+		const escalation = parseEscalation(rawEscalate);
 		// URL paths resolve through the embedded shell's filesystem, within the
 		// tier this command was approved at. A URL cwd stays a URL: only that
 		// filesystem can enter it, so a service's or pty command's shell process
@@ -2219,6 +2369,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		}
 
 		if (name !== undefined) {
+			const serviceRun = this.#prepareSandboxRun(command, hostCwd, escalation);
 			// The service is the session's shell as a process of its own: it starts from this
 			// shell's exports, functions and aliases, with the host files behind its URL paths.
 			const seed = await this.#sessionSeed(sessionId, hostCwd, signal);
@@ -2228,7 +2379,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				this.session,
 				{
 					name,
-					command,
+					command: serviceRun.command,
 					cwd: commandCwd,
 					pty: pty ?? true,
 					ready,
@@ -2264,6 +2415,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			if (notifyLine) lines.push(notifyLine);
 			const log = await serviceLogs(this.session, name, signal);
 			if (log) lines.push(log);
+			if (serviceRun.notice) lines.push(serviceRun.notice);
 			return {
 				content: [{ type: "text", text: lines.join("\n") }],
 				details: {
@@ -2323,6 +2475,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				onUpdate,
 				notify,
 				approvalTier,
+				escalation,
 				sessionId,
 				sessionEnv,
 				intent: this.session.getToolCallIntent?.(toolCallId),
@@ -2415,8 +2568,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		// `callerTimeoutMs` clamps the direnv load to a positive command timeout
 		// (the backend's own timeout is installed only after this await), matching
 		// the executeBash branch so a cold `.envrc` can't outlast a short call.
-		const backendPreflight = bridgeTerminalAvailable
-			? await applyDirenvPreflight(
+		const backendWrap = bridgeTerminalAvailable
+			? this.#prepareSandboxRun(
 					// The client's shell knows no internal URL.
 					await hostCommandUrls(
 						command,
@@ -2424,14 +2577,19 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						this.session.settings.getShellConfig().shell,
 					),
 					commandCwd,
-					{
-						callerEnv: sessionEnv,
-						signal,
-						timeoutMs: cfgBashDirenvLoadTimeoutMs.get(this.session.settings),
-						callerTimeoutMs: timeoutMs,
-						direnvSetting: cfgBashDirenv.get(this.session.settings),
-					},
+					escalation,
+					true,
 				)
+			: undefined;
+		if (backendWrap?.notice) pendingNotices.push(backendWrap.notice);
+		const backendPreflight = backendWrap
+			? await applyDirenvPreflight(backendWrap.command, commandCwd, {
+					callerEnv: sessionEnv,
+					signal,
+					timeoutMs: cfgBashDirenvLoadTimeoutMs.get(this.session.settings),
+					callerTimeoutMs: timeoutMs,
+					direnvSetting: cfgBashDirenv.get(this.session.settings),
+				})
 			: undefined;
 
 		// Route through the client terminal when the client advertises the terminal capability.
@@ -2751,9 +2909,14 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						},
 					})
 			: undefined;
+		// The interactive terminal runs the command through the session's shell, so it needs the sandbox wrap
+		// that `executeBash` applies to its own commands.
+		const ptyRun = interactiveUi ? this.#prepareSandboxRun(command, hostCwd, escalation, true) : undefined;
+		if (ptyRun?.notice) pendingNotices.push(ptyRun.notice);
 		const result: BashResult | BashInteractiveResult = interactiveUi
 			? await this.#runOnTerminal(interactiveUi, {
 					command,
+					shellCommand: ptyRun?.command ?? command,
 					hostCwd,
 					urlCwd: virtualCwd,
 					sessionId,
@@ -2786,6 +2949,11 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						notifyAllowance: notify ? new NotifyAllowance(timeoutMs !== undefined) : undefined,
 					}),
 					gitGuard: cfgBashGitGuard.get(this.session.settings),
+					sandbox: {
+						settings: this.session.settings,
+						additionalDirectories: this.session.additionalDirectories,
+						escalation,
+					},
 					ovnfs: ovnfsCommand(this.session.settings),
 					filesystem: this.#urlFilesystem(
 						signal,

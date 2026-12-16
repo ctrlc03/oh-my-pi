@@ -74,20 +74,23 @@ export function MessageDivider(props: DividerProps): JSXNode {
 /** A prompt-cache miss: the provider reprocessed `reprocessedTokens` input tokens. */
 export interface CacheInvalidation {
 	readonly reprocessedTokens: number;
+	/** What broke the prefix (`system prompt changed`), when the host could attribute it. */
+	readonly cause?: string;
 }
 
 /** The cache-miss marker. */
 export function CacheMissMarker(props: { info: CacheInvalidation }): JSXNode {
 	const tokens = formatNumber(props.info.reprocessedTokens);
+	const cause = props.info.cause ? ` · ${props.info.cause}` : "";
 	return (
 		<MessageDivider
 			glyph="icon.cacheMiss"
-			label={`cache miss · ${tokens} tokens`}
+			label={`cache miss · ${tokens} tokens${cause}`}
 			labelColor="muted"
 			ruleColor="dim"
 			ruleWidth={10}
 			role="omp.marker.cache-miss"
-			native={{ icon: "database", label: `Cache miss · ${tokens} tokens` }}
+			native={{ icon: "database", label: `Cache miss · ${tokens} tokens${cause}` }}
 			truncateWhenNarrow={false}
 		/>
 	);

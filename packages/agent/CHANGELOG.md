@@ -10,6 +10,11 @@
 
 ### Added
 
+- Compaction and proxy requests that bypass `streamSimple` (`compact`, remote and streaming compaction, `streamProxy`) refuse providers a private-mode process does not allow.
+- `Agent.transformContext` getter and setter: a host can wrap the transform every provider request applies to the message list.
+- `AgentLoopConfig.shouldStop` and `Agent.setShouldStop()`: a graceful stop predicate checked at the same boundaries as `deadline` (run start, after each turn's tools, before each model call) that ends the run without aborting a running tool.
+- Added `SoftToolRequirement.unsatisfiedNotice`: the skipped-result text for a call to the required tool that fails `satisfies`, so a host can name the invocation it needs instead of the generic request to call that tool ([#20335](https://github.com/can1357/oh-my-pi/pull/20335) by [@baekjosh](https://github.com/baekjosh))
+- Added `AgentLoopError`, thrown when the loop ends a turn itself (a soft tool requirement the model never met); `Agent` marks that turn's error message `errorFromAgentLoop` so hosts can tell it from a failed request ([#20336](https://github.com/can1357/oh-my-pi/pull/20336) by [@baekjosh](https://github.com/baekjosh))
 - Added `WireTools` to manage the tool definitions sent with model requests. Use the `Agent` methods `commitWireTools()`, `carryWireTools()`, `liveWireTools()`, `setWireTools()`, and `adoptWireTools()` to pin, carry forward, preview, restore, and inherit tool definitions, respectively. Compare committed request settings with `wireToolsHash`, `systemPromptHash`, `wireModelKey`, and `sameToolSchemas`.
 - Added `Agent.setOnModelCallDispatch()` and `AgentLoopConfig.onModelCallDispatch` to observe model requests as they are handed to the provider, after the before-model-call gate. The loop callback also receives the provider context used to build the request.
 

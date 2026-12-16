@@ -1,4 +1,6 @@
 import * as path from "node:path";
+import { isPrivateModeActive, privateModeProviders } from "@oh-my-pi/pi-ai/private-mode";
+import { filtersProviders } from "./config/private-mode";
 import { ChangeJournal } from "./commit/selective/journal";
 import { createCommitPrelude } from "./commit/selective/prelude-definition";
 import { cfgDisasmBackend } from "./disasm/active";
@@ -62,6 +64,7 @@ import {
 } from "./advisor/watchdog";
 import { AsyncJobManager, type AsyncJobManagerApi } from "./async";
 import { AutoLearnController, buildAutoLearnInstructions } from "./autolearn/controller";
+import { setUpClaudeCompat } from "./claude-compat";
 import { createAutoresearchExtension } from "./autoresearch";
 import { loadCapability, reset as resetCapabilities } from "./capability";
 import {
@@ -252,6 +255,8 @@ import {
 	CREDENTIAL_DISABLED_NOTICE_SOURCE,
 	formatCredentialDisabledNotice,
 } from "./session/credential-disabled-notice";
+import { applyChatTreeSettings, chatTreeActive } from "./personal/chat-tree/mode";
+import { buildChatTreeSystemPrompt } from "./personal/chat-tree/prompt";
 import {
 	createSessionDateCwdReminderJournal,
 	type DateCwdReminderJournal,
@@ -411,6 +416,7 @@ import { imageGenTool } from "./tools/image-gen";
 import { isFindEnabled } from "./tools/jfind";
 import { wrapToolWithMetaNotice } from "./tools/output-meta";
 import { isFilesystemSourcePath } from "./tools/path-utils";
+import { sandboxPromptNote } from "./sandbox/run";
 import { isAutoQaEnabled } from "./tools/report-tool-issue";
 import { queueResolveHandler } from "./tools/resolve";
 import { ttsTool } from "./tools/tts";
@@ -2161,6 +2167,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 	const settings = await (options.settings ??
 		options.settingsManager ??
 		logger.time("settings", async () => (await Settings.init({ cwd, agentDir })).cloneForCwd(cwd)));
+	// The chat-tree memory mode bounds the context by its own view: omp's compaction and Mnemopi recall stand down.
+	const chatTreeMode = !options.parentTaskPrefix && !options.taskDepth && chatTreeActive(settings);
+	if (chatTreeMode) applyChatTreeSettings(settings);
 	// Discovery provider toggles and process-wide setting effects (theme, request limits, …)
 	// follow the newest holder: each top-level session holds both on its settings until disposed,
 	// then hands them back to the previous holder. Subagents and helper sessions never take them,
@@ -3016,7 +3025,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				return sessionManager.getAdditionalDirectories();
 			},
 			enableLsp,
-			lspReadOnly,
+			get lspReadOnly() {
+				return lspReadOnly || session?.profileLspReadOnly === true;
+			},
 			enableIrc: restrictToolNames ? false : options.enableIrc,
 			/**
 			 * Frozen at the last system-prompt rebuild: a mid-session `/skillful`
@@ -3171,6 +3182,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			noteEvalPreludeCall: name => session?.noteEvalPreludeCall(name),
 			setWorkPoolYieldItems: items => session.setWorkPoolYieldItems(items),
 			getCheckpointState: () => session.getCheckpointState(),
+			getPrWatch: () => session.prWatch,
+			getPersonal: () => session?.personal,
+			getChatTree: () => session?.chatTree,
 			setCheckpointState: state => session.setCheckpointState(state ?? undefined),
 			getLastCompletedRewind: () => session.getLastCompletedRewind(),
 			getToolChoiceQueue: () => session.toolChoiceQueue,
@@ -3509,6 +3523,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			inlineExtensions.push(...(options.extensions ?? []));
 			inlineExtensions.push(...(options.topLevelExtensions ?? []));
 			inlineExtensions.push(createAutoresearchExtension);
+			const claudeCompat = await logger.time("setUpClaudeCompat", () => setUpClaudeCompat(cwd, settings));
+			if (claudeCompat?.extension) inlineExtensions.push(claudeCompat.extension);
 			// Discovered MCP tools register through their own extension; the file custom
 			// tools stay a separate per-cwd extension so a cwd change can swap them alone.
 			if (initialMcpManagerTools.length > 0) {
@@ -3794,14 +3810,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					modelRegistry.refresh("online-if-uncached"),
 				);
 			}
-			const allEnabledModels =
-				disabledProviders.size === 0
-					? modelRegistry.getAll()
-					: modelRegistry.getAll().filter(candidate => !disabledProviders.has(candidate.provider));
-			const availableModels =
-				disabledProviders.size === 0
-					? modelRegistry.getAvailable()
-					: modelRegistry.getAvailable().filter(candidate => !disabledProviders.has(candidate.provider));
+			const allEnabledModels = !filtersProviders(disabledProviders)
+				? modelRegistry.getAll()
+				: modelRegistry.getAll().filter(candidate => !disabledProviders.has(candidate.provider));
+			const availableModels = !filtersProviders(disabledProviders)
+				? modelRegistry.getAvailable()
+				: modelRegistry.getAvailable().filter(candidate => !disabledProviders.has(candidate.provider));
 			const expandedModelPatterns = deferredModelPatterns.flatMap(pattern =>
 				pattern.split(",").flatMap(selector => {
 					const trimmedSelector = selector.trim();
@@ -4245,8 +4259,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				}
 			} else {
 				const patterns = cfgEnabledModels.get(settings);
-				modelFallbackMessage =
-					patterns && patterns.length > 0
+				modelFallbackMessage = isPrivateModeActive()
+					? `Private session: no model is available from the allowed providers (${(privateModeProviders() ?? []).join(", ")}). Define one in models.yml, or point private.modelRoles.default at it.`
+					: patterns && patterns.length > 0
 						? `No model available matching enabledModels (${patterns.join(", ")}) with usable credentials. Configure auth for an allowed provider or adjust enabledModels.`
 						: "No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.";
 			}
@@ -4988,8 +5003,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						learn: hasSession ? session.hasBuiltInTool("learn") : builtInRegistryToolNames.has("learn"),
 					});
 			const appendParts: string[] = [];
-			if (memoryInstructions) appendParts.push(memoryInstructions);
-			if (autoLearnInstructions) appendParts.push(autoLearnInstructions);
+			// The chat-tree mode has no recall to explain: its `zoom` is described by the system prompt it brings.
+			const chatTreePrompt = agentKind === "main" && chatTreeMode;
+			if (memoryInstructions && !chatTreePrompt) appendParts.push(memoryInstructions);
+			if (autoLearnInstructions && !chatTreePrompt) appendParts.push(autoLearnInstructions);
 			// List each mounted MCP tool once. A routed tool that the command catalog
 			// would list carries its catalog summary on the route line and gets no
 			// catalog line; a tool the route bound omits keeps its catalog line.
@@ -5035,6 +5052,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					appendParts.push(`### ${srvName}\n${truncated}`);
 				}
 			}
+			const profilePrompt = hasSession ? session.profilePromptSection : undefined;
+			if (profilePrompt) appendParts.push(profilePrompt);
 			const files = options.promptFiles;
 			const [filePrompt, fileTemplate, fileAppend] = files
 				? await Promise.all([
@@ -5051,6 +5070,15 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					])
 				: [];
 			const appendPrompt = composeAppendPrompt(appendParts, fileAppend ?? options.appendSystemPrompt);
+			if (chatTreePrompt) {
+				// The mode's own prompt replaces omp's: the user's instructions (About you and the profile's files) follow it.
+				const instructions = contextFiles.map(file => `<file path="${file.path}">\n${file.content}\n</file>`);
+				if (appendPrompt) instructions.push(appendPrompt);
+				const built: BuildSystemPromptResult = { systemPrompt: [buildChatTreeSystemPrompt(instructions)] };
+				if (typeof options.systemPrompt !== "function") return built;
+				const customPrompt = options.systemPrompt(built.systemPrompt);
+				return { systemPrompt: typeof customPrompt === "string" ? [customPrompt] : customPrompt };
+			}
 			// Owned/in-band tool dialects (non-native) require the full functions-
 			// namespace catalog; native tool calling lets the compact name list suffice.
 			const nativeTools = resolveDialect(cfgToolsFormat.get(settings), agent?.state.model ?? model) === undefined;
@@ -5131,6 +5159,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				delegationBias: sessionDelegationBias(toolSession),
 				taskIrcEnabled: !restrictToolNames && isIrcEnabled(settings, options.taskDepth ?? 0, isSubagentSession),
 				autoQaEnabled: !restrictToolNames && isAutoQaEnabled(settings),
+				sandboxNote: sandboxPromptNote(settings),
 				ovnfs: ovnfsCommand(settings),
 				secretsEnabled: isSecretsPasteEnabled(cfgSecretsEnabled.get(settings)),
 				// Shaping needs `read` to bring cut lines back; without it nothing is shaped (`shapingExperiment`).
@@ -5489,6 +5518,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				// Keep per-request volatility out of the system prompt: the date/cwd
 				// reminder rides on the first user turn so open-weight providers keep
 				// their tool-schema prefix cache (#7404).
+				if (chatTreeMode) return transformed;
 				return dateCwdReminder.transform(
 					transformed,
 					formatLocalCalendarDate(),
@@ -6903,7 +6933,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		let lspServers: CreateAgentSessionResult["lspServers"];
 		if (enableLsp && cfgLspEnabled.get(settings) && options.hasUI) {
 			const lspSourcePolicy = cfgOperatorLspSources.get(settings);
-			const startupLspServers = discoverStartupLspServers(
+			const startupLspServers = await discoverStartupLspServers(
 				cwd,
 				lspSourcePolicy,
 				cfgLspLazy.get(settings) ? "available" : "connecting",
@@ -7199,6 +7229,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			if (!sameMcpManagerTools) {
 				await session.refreshMCPTools(currentMcpManagerTools);
 			}
+		}
+		try {
+			await session.initializeProfile();
+		} catch (error) {
+			logger.warn("Agent profile initialization at session startup failed", { error: String(error) });
 		}
 
 		if (deferredExtensionPaths.length > 0) {

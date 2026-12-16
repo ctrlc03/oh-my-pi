@@ -45,6 +45,7 @@ class RemoteMnemopiBank extends remoteClass<MnemopiBankProtocol>()({
 	formatContext: "call",
 	getStats: "call",
 	retentionCursorRows: "call",
+	getPinned: "call",
 	setBusyTimeout: "call",
 	sleep: "call",
 	flushExtractions: "call",
@@ -212,6 +213,11 @@ export class MnemopiBank {
 	/** The coding-agent transcript rows retained for `sessionId`, oldest first. */
 	retentionCursorRows(sessionId: string): Promise<MnemopiRetentionCursorRow[]> {
 		return this.#run(bank => bank.retentionCursorRows(sessionId));
+	}
+
+	/** The rows the owner pinned, oldest pin first. */
+	getPinned(): Promise<MnemopiStoredMemoryRow[]> {
+		return this.#run(bank => bank.getPinned());
 	}
 
 	/** Caps how long the bank's connection waits on another writer's lock. */

@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import { clearSubmittedText } from "./helpers/draft";
 import { APP_NAME, errorMessage, formatAge } from "@oh-my-pi/pi-utils";
 import { formatKeyHint } from "../ui/keys/hints";
@@ -6,6 +7,7 @@ import { CollabGuestLink } from "../collab/guest";
 import type { CollabHost } from "../collab/host";
 import { type CollabHostSnapshot, listCollabHosts } from "../collab/registry";
 import { settings } from "../config/settings";
+import { cfgPersonalAllowShareLinks, cfgPersonalEnabled } from "../personal/settings";
 import { parseExportArgs } from "../export/html/args";
 import { shareSession } from "../export/share";
 import type { InteractiveModeContext } from "../modes/types";
@@ -35,6 +37,9 @@ function collabBrowserLink(webLink: string, label?: string): string {
 	if (/[\x00-\x1f\x7f]/.test(webLink)) return display;
 	return `\x1b]8;;${webLink}\x07${display}\x1b]8;;\x07`;
 }
+
+const ADVISOR_PRIVATE_MESSAGE =
+	"The advisor is unavailable in a private session: it would send the transcript to a second model.";
 
 function bullet(): string {
 	return currentTheme().fg("accent", currentTheme().symbols.symbol("format.bullet"));
@@ -182,6 +187,10 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 		handle: async (command, runtime) => {
 			const { session } = runtime;
 			const { verb, rest } = parseSubcommand(command.args);
+			if (isPrivateModeActive() && ADVISOR_TOGGLES.includes(verb) && verb !== "off") {
+				await runtime.output(ADVISOR_PRIVATE_MESSAGE);
+				return;
+			}
 			if (ADVISOR_TOGGLES.includes(verb)) {
 				await runtime.output(await toggleAdvisor(verb, session, text => runtime.output(text)));
 			} else if (verb === "status") await runtime.output(session.formatAdvisorStatus());
@@ -196,6 +205,10 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 		},
 		handleTui: thenClear(async (ctx, command) => {
 			const { verb, rest } = parseSubcommand(command.args);
+			if (isPrivateModeActive() && ADVISOR_TOGGLES.includes(verb) && verb !== "off") {
+				ctx.showStatus(ADVISOR_PRIVATE_MESSAGE);
+				return;
+			}
 			if (ADVISOR_TOGGLES.includes(verb)) {
 				const session = ctx.commandSession();
 				if (!session) return;
@@ -225,7 +238,10 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 				return usage(`Failed to export session: ${errorMessage(err)}`, runtime);
 			}
 		},
-		handleTui: thenClear((ctx, command) => ctx.handleExportCommand(command.text)),
+		handleTui: thenClear(async (ctx, command) => {
+			ctx.collabGuest?.warnIfPartial("The export");
+			await ctx.handleExportCommand(command.text);
+		}),
 	},
 	{
 		name: "trace",
@@ -293,6 +309,7 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 		},
 		handleTui: thenClear(async (ctx, command) => {
 			const { verb } = parseSubcommand(command.args);
+			ctx.collabGuest?.warnIfPartial("The dump");
 			if (verb === "all") await ctx.handleDumpAllCommand();
 			else if (verb === "anon") await ctx.handleDumpAnonCommand();
 			else if (verb) ctx.showStatus("Usage: /dump [all|anon]");
@@ -343,6 +360,8 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 		handleTui: clearThen(async (ctx, command) => {
 			const args = command.args.trim();
 			const { verb, rest } = parseSubcommand(args);
+			// A Personal session is reachable only by the owner's paired devices: no share links from here.
+			const personalNoShare = cfgPersonalEnabled.get(ctx.settings) && !cfgPersonalAllowShareLinks.get(ctx.settings);
 			if (verb === "stop") {
 				await ctx.collabController.stop("host stopped");
 				ctx.showStatus("Collab stopped");
@@ -355,7 +374,11 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 						p.role === "host" ? `${p.name} (host)` : p.readOnly ? `${p.name} (view-only)` : p.name,
 					);
 					const link = host.access === "view" ? host.webViewLink : host.webLink;
-					ctx.showStatus(`Collab: ${names.join(", ")} — ${collabBrowserLink(link)}`);
+					ctx.showStatus(
+						personalNoShare
+							? `Collab: ${names.join(", ")}`
+							: `Collab: ${names.join(", ")} — ${collabBrowserLink(link)}`,
+					);
 				} else if (ctx.collabGuest) {
 					ctx.showStatus(
 						`In a collab session as a ${ctx.collabGuest.readOnly ? "read-only " : ""}guest (/leave to exit)`,
@@ -383,6 +406,12 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 				}
 				if (hosts.length === 0) ctx.showStatus("No active Collab hosts");
 				else ctx.showStatus(formatCollabHosts(hosts), { dim: false });
+				return;
+			}
+			if (personalNoShare) {
+				ctx.showError(
+					"This is a Personal session: it is not shared with guests, so /collab creates no links. Pair your devices through the companion app (set personal.allowShareLinks to change this).",
+				);
 				return;
 			}
 			if (ctx.collabGuest) {
@@ -454,6 +483,41 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 			await ctx.collabController.stop("host stopped");
 			ctx.showStatus(wasHosting ? "Collab stopped" : "Not in a collab session");
 		}),
+	},
+	{
+		name: "earlier",
+		icon: "history",
+		description: "Load earlier history of a long collab session",
+		inlineHint: "[all]",
+		subcommands: [{ name: "all", description: "Load the whole session (a long one takes a while)" }],
+		allowArgs: true,
+		getTuiAutocompleteDescription: runtime => {
+			const omitted = runtime.ctx.collabGuest?.earlierEntries ?? 0;
+			return omitted > 0 ? `Earlier history: ${omitted} entries not loaded` : "Earlier history: all loaded";
+		},
+		handleTui: async (command, runtime) => {
+			const ctx = runtime.ctx;
+			clearSubmittedText(runtime);
+			const guest = ctx.collabGuest;
+			if (!guest) {
+				ctx.showStatus("Not in a collab session");
+				return;
+			}
+			const { verb } = parseSubcommand(command.args);
+			if (verb && verb !== "all") {
+				ctx.showStatus("Usage: /earlier [all]");
+				return;
+			}
+			if (guest.earlierEntries === 0) {
+				ctx.showStatus("The whole session is already loaded");
+				return;
+			}
+			try {
+				await guest.loadEarlier({ all: verb === "all" });
+			} catch (err) {
+				ctx.showError(`Could not load earlier history: ${errorMessage(err)}`);
+			}
+		},
 	},
 	{
 		name: "browser",

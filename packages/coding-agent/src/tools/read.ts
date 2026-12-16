@@ -8,6 +8,7 @@ import type {
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
+	ToolApprovalDecision,
 	ToolTier,
 } from "@oh-my-pi/pi-agent-core";
 import { completeSimple, type ImageContent, type TextContent, type UserContentBlock } from "@oh-my-pi/pi-ai";
@@ -106,6 +107,7 @@ import {
 	splitPathAndSelPreferringLiteral,
 	splitPathAndSelPreferringLiteralSync,
 } from "./path-utils";
+import { assertPathNotDenied, pathArgCandidates, pathRuleApproval } from "./path-rules";
 import { type LineRange } from "./line-ranges";
 import { splitPathAndSel } from "./details/read";
 import { resolveArchiveReadPath } from "./read-archive-path";
@@ -1528,15 +1530,18 @@ function isSingleWebUrl(readPath: string): boolean {
 export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, FileTouchingTool {
 	readonly name = "read";
 	readonly readsSkillUris = true;
-	readonly approval = (args: unknown): ToolTier => {
+	readonly approval = (args: unknown): ToolApprovalDecision => {
 		let readPath = "";
 		if (args && typeof args === "object" && "path" in args) readPath = String(args.path ?? "");
-		const urlTier = InternalUrlRouter.instance().readTier(readPath);
+		return pathRuleApproval(this.session, "read", this.#baseTier(readPath), pathArgCandidates(readPath));
+	};
+	#baseTier(rawPath: string): ToolTier {
+		const urlTier = InternalUrlRouter.instance().readTier(rawPath);
 		if (urlTier !== "read") return urlTier;
-		readPath = splitImageQuestionTarget(readPath).path;
+		const readPath = splitImageQuestionTarget(rawPath).path;
 		const target = splitPathAndSel(readPath);
 		return target.sel === undefined && splitPdfImageReadPath(readPath) ? "exec" : "read";
-	};
+	}
 	/**
 	 * `always-ask-cached` key: the file this read targets, with every selector
 	 * (`:120-140`, `:raw`, `:img`, `?q=`) peeled, so all reads of one file share
@@ -2615,6 +2620,11 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		return { ...result, details };
 	}
 
+	/** Judge what resolution actually landed on (suffix recovery, symlinks); internal-URL targets skip `tools.outsideProject`. */
+	#assertPathAllowed(absolutePath: string, located: boolean): void {
+		assertPathNotDenied(this.session, "read", absolutePath, { ignoreOutsideProject: located });
+	}
+
 	/**
 	 * The filesystem read pipeline: directories, archives, sqlite, PDFs, video,
 	 * images, documents, notebooks, and streamed/paged text. `located` carries
@@ -2680,6 +2690,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				const archiveSubPath = located
 					? { path: archivePath.archiveSubPath, sel: located.sel }
 					: splitPathAndSel(archivePath.archiveSubPath);
+				this.#assertPathAllowed(archivePath.absolutePath, located !== undefined);
 				// Only a resolved archive needs the member reader and its index cache.
 				const { readArchive } = await import("./read-archive");
 				return readArchive(
@@ -2701,6 +2712,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			// A disassembler database stored as SQLite (Binary Ninja `.bndb`) belongs to its backend:
 			// views take the disassembler route below and a bare read shows database metadata.
 			if (sqlitePath && !databaseOwner(sqlitePath.absolutePath)) {
+				this.#assertPathAllowed(sqlitePath.absolutePath, located !== undefined);
 				return readSqlite(sqlitePath, signal);
 			}
 			// local:// locates backing files without its URL query;
@@ -2716,6 +2728,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 					? null
 					: await resolveJsonReadPath(this.session, jsonReadPath, suffixCache, signal);
 			if (jsonPath) {
+				this.#assertPathAllowed(jsonPath.absolutePath, located !== undefined);
 				if (jsonPath.suffixResolution) {
 					markRawSuffixResolution(jsonPath.suffixResolution, isRawSelector(parseSel(literalSplit.sel)));
 				}
@@ -2741,7 +2754,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				const binaryParsed = parseSel(literalSplit.sel);
 				if (!isRawSelector(binaryParsed)) {
 					const binaryView = await resolveBinaryViewPath(this.session, literalSplit.path);
-					if (binaryView) return readBinary(this.session, binaryView, binaryParsed, signal);
+					if (binaryView) {
+						this.#assertPathAllowed(binaryView.absolutePath, located !== undefined);
+						return readBinary(this.session, binaryView, binaryParsed, signal);
+					}
 				}
 			}
 
@@ -2855,6 +2871,8 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				throw error;
 			}
 		}
+		// The approval gate judges the path as spelled; this judges what resolution actually landed on.
+		this.#assertPathAllowed(absolutePath, located !== undefined);
 		if (specialKind) {
 			throw new ToolError(
 				`Cannot read '${localReadPath}': it is a ${specialKind}, not a regular file or directory.`,

@@ -90,6 +90,10 @@ export function hostContext(
 			sessionName: "test",
 			model: undefined,
 			thinkingLevel: undefined,
+			getAvailableEffortSelectors: () => [],
+			getQueuedMessages: () => ({ steering: [], followUp: [] }),
+			getTodoPhases: () => [],
+			promptedSinceTodoChange: () => false,
 			subscribe: () => noop,
 			emitNotice: noop,
 			promptCustomMessage: resolved,
@@ -181,7 +185,7 @@ export async function startHost(
 
 // ── Raw guest ────────────────────────────────────────────────────────────────
 
-/** Debounced broadcasts and the snapshot train interleave nondeterministically with directed replies. */
+/** Debounced broadcasts, pushed usage windows and the snapshot train interleave nondeterministically with directed replies. */
 const BROADCAST: Record<string, true> = {
 	state: true,
 	agents: true,
@@ -189,6 +193,8 @@ const BROADCAST: Record<string, true> = {
 	event: true,
 	bus: true,
 	"snapshot-chunk": true,
+	// Pushed to writers once the host has read the account's windows, whenever that read lands.
+	"usage-limits": true,
 };
 
 export interface RawGuest {

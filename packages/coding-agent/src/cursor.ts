@@ -52,6 +52,7 @@ import {
 	restrictedFolderReason,
 } from "./tools/approval";
 import { approvalTargetKey } from "./tools/approval-targets";
+import { applyPathRuleApproval, evaluatePathRule } from "./tools/path-rules";
 import { getApprovalGrants } from "./tools/approval-cache";
 import {
 	confineToWorkspace,
@@ -494,8 +495,12 @@ async function refuseByWritePolicy(
 ): Promise<string | null> {
 	const context = options.getToolContext?.();
 	const { approvalMode, userPolicies } = resolveApprovalFromContext(context);
+	// These frames bypass the registry, so `tools.pathRules` applies here as it does to `write`.
+	const pathRule = context?.settings
+		? evaluatePathRule(context.settings, "write", pathArg, options.getCwd?.() ?? options.cwd)
+		: ({ action: "allow" } as const);
 	const approval = resolveApproval(
-		{ name: toolName, approval: "write" },
+		{ name: toolName, approval: applyPathRuleApproval("write", pathRule) },
 		{ path: pathArg },
 		approvalMode,
 		userPolicies,

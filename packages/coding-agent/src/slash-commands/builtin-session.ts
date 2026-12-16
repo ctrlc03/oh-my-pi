@@ -28,6 +28,7 @@ import type { AgentSession } from "../session/agent-session";
 import { isLocalAgentSession } from "../session/agent-session-handle";
 import type { SessionOAuthAccountList } from "../session/agent-session-types";
 import type { ResetUsageAccount } from "../modes/view-model/overlays/reset-usage-selector";
+import { describeFileRestore } from "../session/file-snapshots";
 import {
 	getChangelogPath,
 	parseChangelog,
@@ -36,7 +37,12 @@ import {
 	selectChangelogEntries,
 } from "../utils/changelog";
 import { jobDisplayLabel } from "../async/job-label";
-import { buildContextReportText } from "./helpers/context-report";
+import {
+	buildContextReportText,
+	CONTEXT_USAGE,
+	parseContextArgs,
+	pruneContextSelectors,
+} from "./helpers/context-report";
 import { formatCoarseDuration } from "../modes/view-model/chrome/format";
 import { shortenEmbeddedPaths } from "../utils/render-utils";
 import { truncateToWidth } from "../utils/text-width";
@@ -58,7 +64,10 @@ import { matchSessionPinAccounts, toSessionPinAccounts } from "./helpers/session
 import { clearThen, inlineChoice, subcommands, thenClear } from "./helpers/spec-handlers";
 import { launchStatsDashboard, parseStatsDashboardArgs, type StatsDashboardArgs } from "./helpers/stats-dashboard";
 import { handleTodoAcp } from "./helpers/todo";
+import { runInspectCommand, runPreviewRequestCommand } from "./helpers/inspect-command";
+import { formatInspectReport, formatPreviewReport } from "./helpers/inspect-report";
 import { buildUsageReportText } from "./helpers/usage-report";
+import { runRedoCommand, runUndoCommand } from "./helpers/turn-undo";
 import type { ParsedSlashCommand, SlashCommandRuntime, SlashCommandSpec, TuiSlashCommandRuntime } from "./types";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { StatsNotice } from "../ui/overlays/panels/stats-notice";
@@ -713,6 +722,43 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 		handleTui: thenClear(ctx => ctx.handleHotkeysCommand()),
 	},
 	{
+		name: "redo-files",
+		icon: "redo",
+		description: "Undo the last file restore from a rewind (puts the files back as they were before it)",
+		handleTui: async (_command, runtime) => {
+			clearSubmittedText(runtime);
+			const { ctx } = runtime;
+			if (!ctx.session.canRedoFileRestore) {
+				ctx.showStatus("No file restore to undo");
+				return;
+			}
+			try {
+				const result = await ctx.session.redoFileRestore();
+				ctx.showStatus(`Undid the file restore (${describeFileRestore(result.plan)})`);
+			} catch (error) {
+				ctx.showError(error instanceof Error ? error.message : String(error));
+			}
+		},
+	},
+	{
+		name: "undo",
+		icon: "history",
+		description: "Undo the last turn: rewind before your last prompt, restore its files, and edit the prompt again",
+		handleTui: async (_command, runtime) => {
+			clearSubmittedText(runtime);
+			await runUndoCommand(runtime.ctx);
+		},
+	},
+	{
+		name: "redo",
+		icon: "redo",
+		description: "Redo the turn the last /undo removed (conversation and files), until something new is sent",
+		handleTui: async (_command, runtime) => {
+			clearSubmittedText(runtime);
+			await runRedoCommand(runtime.ctx);
+		},
+	},
+	{
 		name: "tools",
 		inline: true,
 		icon: "tools",
@@ -743,16 +789,62 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 		inline: true,
 		icon: "context",
 		description: "Browse context usage and detailed content",
-		acpDescription: "Show context usage",
+		acpDescription: "Show context usage, or prune the items that fill it",
+		subcommands: [
+			{ name: "prune", description: "Elide the largest items from context (rank numbers from /context)" },
+		],
+		acpInputHint: "[prune <rank>[,<rank>…]]",
+		allowArgs: true,
 		getTuiAutocompleteDescription: runtime => {
 			const usage = runtime.ctx.viewSession.getContextUsage();
 			if (!usage) return "Context: unavailable";
 			return `Context: ${Math.round(usage.percent)}% (${usage.tokens.toLocaleString()}/${usage.contextWindow.toLocaleString()})`;
 		},
-		handle: async (_command, runtime) => {
+		handle: async (command, runtime) => {
+			const parsed = parseContextArgs(command.args);
+			if ("error" in parsed) return usage(parsed.error, runtime);
+			if (parsed.action === "prune") {
+				if (parsed.selectors.length === 0) return usage(CONTEXT_USAGE, runtime);
+				const pruned = await pruneContextSelectors(runtime.session, parsed.selectors);
+				await runtime.output(pruned.text);
+				return;
+			}
 			await runtime.output(await buildContextReportText(runtime));
 		},
-		handleTui: thenClear(ctx => ctx.handleContextCommand()),
+		handleTui: thenClear(async (ctx, command) => {
+			const parsed = parseContextArgs(command.args);
+			if ("error" in parsed) {
+				ctx.showWarning(parsed.error);
+				return;
+			}
+			if (parsed.action === "prune") {
+				await ctx.handleContextPruneCommand(parsed.selectors);
+				return;
+			}
+			ctx.handleContextCommand();
+		}),
+	},
+	{
+		name: "inspect",
+		icon: "stats",
+		description: "List every model request: timing, tokens, cache, cost and what entered the context",
+		handle: async (_command, runtime) => {
+			await runtime.output(formatInspectReport(runtime.session.getInspectRows()));
+		},
+		handleTui: thenClear(ctx => runInspectCommand(ctx)),
+	},
+	{
+		name: "preview-request",
+		icon: "eye",
+		description: "Show the provider request the next turn would send, without sending it",
+		handle: async (_command, runtime) => {
+			try {
+				await runtime.output(formatPreviewReport(await runtime.session.previewNextRequest()));
+			} catch (error) {
+				await runtime.output(errorMessage(error));
+			}
+		},
+		handleTui: thenClear(ctx => runPreviewRequestCommand(ctx)),
 	},
 	{
 		name: "extensions",

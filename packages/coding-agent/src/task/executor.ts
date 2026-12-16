@@ -74,6 +74,7 @@ import type { MCPManagerApi, MCPToolGrant, MCPToolScope } from "../mcp/manager";
 import { intersectMCPServers, scopeMCPManager, unscopeMCPManager } from "../mcp/server-scope";
 import type { MnemopiSessionStateApi } from "../mnemopi/state";
 import { initializeExtensions } from "../modes/runtime-init";
+import { chatTreeSubagentOverrides } from "../personal/chat-tree/mode";
 import subagentAsyncPendingTemplate from "../prompts/system/subagent-async-pending.md" with { type: "text" };
 import subagentJobsBlockTemplate from "../prompts/system/subagent-jobs-block.md" with { type: "text" };
 import subagentSystemPromptTemplate from "../prompts/system/subagent-system-prompt.md" with { type: "text" };
@@ -1514,6 +1515,9 @@ export function createSubagentSettings(
 				"compaction.thresholdTokens": inheritedRootThresholds.thresholdTokens,
 				"compaction.modelThresholdsEnabled": inheritedRootThresholds.modelThresholdsEnabled,
 			}),
+			// The chat-tree memory mode switched compaction off on the main session only: a subagent has no chat to bound
+			// its context, so it gets its own compaction back.
+			...chatTreeSubagentOverrides(baseSettings),
 			...cacheRetentionSettings(inheritedRoot?.cacheRetention),
 			// A subagent's thinking level is chosen at spawn (agent definition, `effort`, or this
 			// snapshot of the parent default); a later parent default edit must not re-steer it.

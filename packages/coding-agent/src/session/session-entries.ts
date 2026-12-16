@@ -124,6 +124,11 @@ export interface SessionHeader {
 	/** Local-only Task candidate, gated by the actual request model's cache policy; omitted from shares and HTML. */
 	taskPromptCacheKey?: string;
 	/**
+	 * Present (`true`) on a private session: every model request is limited to `private.providers`.
+	 * Forks, branches, continuations and subagents of a private session copy it; absent otherwise.
+	 */
+	private?: true;
+	/**
 	 * Last entry a fork copied from its parent with the inherited spend reset (`forkFrom` with
 	 * `resetInheritedCost`). Model calls at or before it, in file order, are the parent's: billing
 	 * readers that see both transcripts leave them to the parent. Kept by sessions derived from the fork.
@@ -183,6 +188,8 @@ export function parseSessionForkTrigger(value: unknown): SessionForkTrigger | un
 
 export interface NewSessionOptions {
 	parentSession?: string;
+	/** Mark the new session private (it always is in a process that entered private mode). */
+	private?: boolean;
 	/** What created the session from `parentSession`; defaults to `linked`. Ignored without `parentSession`. */
 	forkTrigger?: SessionForkTrigger;
 	/** Provider prompt-cache identity to seed on the new session header. */

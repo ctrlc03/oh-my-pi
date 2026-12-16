@@ -43,10 +43,19 @@ import { formatKeyHint } from "./ui/keys/hints";
 import type { SessionPickerOptions } from "./modes/view-model/apps/session-picker";
 import type * as BuildService from "./cli/build-service";
 import type * as AutoUpdate from "./cli/auto-update";
+import type * as ForkRelease from "./cli/fork-release";
 import type * as UpdateCli from "./cli/update-cli";
 import { applyStartupCwd } from "./cli/startup-cwd";
+import { BUILD_TAG, IS_FORK_BUILD, RELEASE_REPO } from "./build-identity";
 import { isSourceCheckout, managedInstallName } from "./cli/managed-install";
 import { cfgNoJudge, cfgNoSpotlight, cfgOffline } from "./config/auxiliary-model-policy";
+import {
+	isPrivateModeActive,
+	isProviderAllowedInPrivateMode,
+	privateModeProviders,
+} from "@oh-my-pi/pi-ai/private-mode";
+import { activatePrivateMode } from "./config/private-mode";
+import { PrivateSessionError, withPrivateSessionAdoption } from "./session/private-session";
 import { type HydrateStartupModelCaches, ModelRegistry } from "./config/model-registry";
 import {
 	getModelPreset,
@@ -321,6 +330,17 @@ async function checkForNewVersion(currentVersion: string): Promise<string | unde
 		// Checkouts update through git and a manager (Tern) updates its own omp.
 		if (isSourceCheckout() || (await managedInstallName(process.execPath))) return;
 		const channel = cfgUpdateChannel.get(settings);
+		// A fork build updates from its own releases, never from the build service or npm.
+		if (IS_FORK_BUILD) {
+			const { currentBuildHost, OMP_BUILD } = require("./cli/build-service") as typeof BuildService;
+			const { compareForkTags, fetchLatestForkBuild } = require("./cli/fork-release") as typeof ForkRelease;
+			const { tag } = await fetchLatestForkBuild(
+				RELEASE_REPO,
+				OMP_BUILD.fileName(await currentBuildHost(), currentVersion),
+				{ timeoutMs: 5_000 },
+			);
+			return compareForkTags(tag, BUILD_TAG) > 0 ? tag : undefined;
+		}
 		// Naming the running version lets the build service prepare the patch `omp update` will use.
 		let version: string;
 		if (isCompiledBinary()) {
@@ -886,6 +906,8 @@ async function runInteractiveMode(
 		}
 		// Guest mutations stay gated through setup dialogs and replay; only a successful startup opens the room.
 		mode.collabController.startupComplete();
+		// Discoverable (and startable) from `omp collab list/start` while not hosting.
+		void mode.collabController.publishIdle();
 	} catch (error) {
 		// Init publishes before startup dialogs: withdraw the room before restoring the terminal.
 		try {
@@ -982,15 +1004,26 @@ export class SessionResolutionError extends Error {
 	}
 }
 
-/** Runs `fn`, turning a {@link SessionResolutionError} into a clean CLI exit. */
+function isSessionStartupError(error: unknown): error is SessionResolutionError | PrivateSessionError {
+	return error instanceof SessionResolutionError || error instanceof PrivateSessionError;
+}
+
+/** Prints a session-resolution or private-session error cleanly and exits 1. */
+function exitForSessionResolutionError(error: SessionResolutionError | PrivateSessionError): never {
+	process.stderr.write(`${chalk.red(`Error: ${error.message}`)}\n`);
+	if (error instanceof SessionResolutionError && error.hint) {
+		process.stderr.write(`${chalk.dim(error.hint)}\n`);
+	}
+	process.exit(1);
+}
+
+/** Runs `fn`, turning a {@link SessionResolutionError} or {@link PrivateSessionError} into a clean CLI exit. */
 async function exitOnSessionResolutionError<T>(fn: () => T | Promise<T>): Promise<T> {
 	try {
 		return await fn();
 	} catch (error: unknown) {
-		if (!(error instanceof SessionResolutionError)) throw error;
-		process.stderr.write(`${chalk.red(`Error: ${error.message}`)}\n`);
-		if (error.hint) process.stderr.write(`${chalk.dim(error.hint)}\n`);
-		process.exit(1);
+		if (!isSessionStartupError(error)) throw error;
+		exitForSessionResolutionError(error);
 	}
 }
 
@@ -1930,8 +1963,22 @@ export async function runRootCommand(
 		// setup-time checks see it too.
 		const approvalMode = parsedArgs.approvalMode || (parsedArgs.autoApprove ? "yolo" : undefined);
 		if (approvalMode) cfgToolsApprovalMode.override(settingsInstance, approvalMode);
+		// Runtime overrides (not persisted): the session's cost gate reads its thresholds from settings, and `/budget` replaces `session.maxCost`.
 		if (parsedArgs.warnCost !== undefined) cfgSessionWarnCost.override(settingsInstance, parsedArgs.warnCost);
 		if (parsedArgs.maxCost !== undefined) cfgSessionMaxCost.override(settingsInstance, parsedArgs.maxCost);
+		// Before the model registry, auth, or any session exists: a private process must refuse every
+		// non-allowlisted request from its first one, and a bad `private.providers` fails the launch here.
+		const activatePrivateSessionProcess = (): void => {
+			activatePrivateMode(settingsInstance);
+		};
+		if (parsedArgs.private) {
+			try {
+				activatePrivateSessionProcess();
+			} catch (error) {
+				if (!(error instanceof PrivateSessionError)) throw error;
+				exitForSessionResolutionError(error);
+			}
+		}
 		if (parsedArgs.noJudge) cfgNoJudge.override(settingsInstance, true);
 		if (parsedArgs.noSpotlight) cfgNoSpotlight.override(settingsInstance, true);
 		if (parsedArgs.offline) cfgOffline.override(settingsInstance, true);
@@ -1966,6 +2013,21 @@ export async function runRootCommand(
 		const smolModel = parsedArgs.smol ?? $env.PI_SMOL_MODEL;
 		const slowModel = parsedArgs.slow ?? $env.PI_SLOW_MODEL;
 		const planModel = parsedArgs.plan ?? $env.PI_PLAN_MODEL;
+		if (isPrivateModeActive()) {
+			// A role flag naming a provider outside `private.providers` fails here, not later as a missing API key.
+			for (const [flag, value] of [
+				["--smol", smolModel],
+				["--slow", slowModel],
+				["--plan", planModel],
+			] as const) {
+				if (!value) continue;
+				const resolved = resolveCliModel({ cliModel: value, modelRegistry, settings: settingsInstance });
+				if (resolved.disabledProvider !== undefined && !isProviderAllowedInPrivateMode(resolved.disabledProvider)) {
+					process.stderr.write(`${chalk.red(`${flag}: ${resolved.error}`)}\n`);
+					process.exit(1);
+				}
+			}
+		}
 		if (smolModel || slowModel || planModel) {
 			settingsInstance.overrideModelRoles({ smol: smolModel, slow: slowModel, plan: planModel });
 		}
@@ -2079,19 +2141,21 @@ export async function runRootCommand(
 		let sessionManager = await exitOnSessionResolutionError(() =>
 			foreignSource
 				? importForeignSession(foreignSource)
-				: logger.time(
-						"createSessionManager",
-						createSessionManager,
-						parsedArgs,
-						cwd,
-						settingsInstance,
-						isProtocolMode
-							? keepSessionInPlace
-							: session => promptMoveSession(session, startupNoticeStream(parsedArgs)),
-						{
-							nativeFlagOwnership: "preliminary",
-							onSessionContinuation: continuation => resumedContinuations.push(continuation),
-						},
+				: withPrivateSessionAdoption(activatePrivateSessionProcess, () =>
+						logger.time(
+							"createSessionManager",
+							createSessionManager,
+							parsedArgs,
+							cwd,
+							settingsInstance,
+							isProtocolMode
+								? keepSessionInPlace
+								: session => promptMoveSession(session, startupNoticeStream(parsedArgs)),
+							{
+								nativeFlagOwnership: "preliminary",
+								onSessionContinuation: continuation => resumedContinuations.push(continuation),
+							},
+						),
 					),
 		);
 		const autoResumed = !explicitSessionSelection && parsedArgs.continue === true;
@@ -2162,16 +2226,24 @@ export async function runRootCommand(
 			if (continuation) resumedContinuations.push(continuation);
 			const chosen = continuation?.session ?? selected;
 			const manager = await exitOnSessionResolutionError(async () =>
-				forkIfMovedAway(
-					(await SessionManager.isStrandedIn(chosen, cwd, parsedArgs.sessionDir))
-						? await openRelocatedSession(chosen, cwd, parsedArgs.sessionDir)
-						: await SessionManager.open(chosen.path),
-					parsedArgs.sessionDir,
+				withPrivateSessionAdoption(activatePrivateSessionProcess, async () =>
+					forkIfMovedAway(
+						(await SessionManager.isStrandedIn(chosen, cwd, parsedArgs.sessionDir))
+							? await openRelocatedSession(chosen, cwd, parsedArgs.sessionDir)
+							: await SessionManager.open(chosen.path),
+						parsedArgs.sessionDir,
+					),
 				),
 			);
 			sessionManager = manager;
 			// A relocated session's `chosen.cwd` is its gone directory: missing, so the launch cwd stays.
 			await adoptResumedProject(manager, chosen.cwd || manager.getRecordedCwd() || manager.getCwd());
+		}
+
+		if (isPrivateModeActive()) {
+			const privateNotice = `Private session: models limited to ${(privateModeProviders() ?? []).join(", ")}`;
+			if (isInteractive) notifs.push({ kind: "info", message: privateNotice });
+			else process.stderr.write(`${chalk.yellow(privateNotice)}\n`);
 		}
 
 		const startupNotice = (message: string, options?: { plainNewline?: boolean }): void => {

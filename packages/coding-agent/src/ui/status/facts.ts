@@ -133,6 +133,12 @@ export interface StatusFacts {
 	readonly focusedAgentId?: string;
 	/** Active named profile (`work` → `π-work`). */
 	readonly profile?: string;
+	/** Active agent profile other than the default (`/profile`); the `mode` segment leads with it. */
+	readonly agentProfile?: string;
+	/** The session is private (model requests limited to local providers); the `mode` segment leads with a badge. */
+	readonly privateSession?: boolean;
+	/** Cache hit share (percent) of the newest request that carried a prompt: the `cache_last` segment. */
+	readonly lastCacheHitPct?: number;
 	readonly usage: StatusUsage;
 	readonly usingSubscription: boolean;
 	/** Spend of the whole subagent tree (Agent Hub). */

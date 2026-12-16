@@ -1,7 +1,12 @@
 import { ValidationError } from "../../error/validation";
 import * as speechWire from "../../providers/speech-server";
 import { isSpeechApi, synthesizeSpeech } from "../../speech";
-import { type AuthGatewayRouteOptions, buildGatewayApiKeyResolver, recordGatewayUsage } from "../dispatch";
+import {
+	type AuthGatewayRouteOptions,
+	buildGatewayApiKeyResolver,
+	gatewayBudgetRefusal,
+	recordGatewayUsage,
+} from "../dispatch";
 import {
 	codedErrorResponse,
 	gatewayResponseHeaders,
@@ -15,6 +20,8 @@ export async function handleSpeech(bootOpts: AuthGatewayRouteOptions, req: Reque
 	const startedAt = performance.now();
 	const requestId = crypto.randomUUID();
 	const controller = mirrorRequestAbort(req);
+	const overBudget = gatewayBudgetRefusal(bootOpts);
+	if (overBudget) return speechWire.formatError(overBudget.status, overBudget.type, overBudget.message);
 	const read = await readGatewayJsonBody(req, controller.signal, codedErrorResponse);
 	if (read instanceof Response) return read;
 
@@ -63,7 +70,7 @@ export async function handleSpeech(bootOpts: AuthGatewayRouteOptions, req: Reque
 			fetch: bootOpts.fetch,
 			signal: controller.signal,
 		});
-		recordGatewayUsage(bootOpts.storage, model, client, result.usage);
+		recordGatewayUsage(bootOpts, model, client, result.usage);
 		const response = speechWire.encodeResponse(result, parsed.modelId);
 		const responseHeaders = gatewayResponseHeaders(model, {
 			requestId,

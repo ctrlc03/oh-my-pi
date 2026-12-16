@@ -383,8 +383,8 @@ function textResult(result: AgentToolResult<LspToolDetails>): string {
 const DEFAULT_CONFIG: LspConfig = { servers: DEFAULTS as unknown as Record<string, ServerConfig> };
 
 /** Names of the servers `config` routes `file` to, in priority order. */
-function serverNames(file: string, config: LspConfig = DEFAULT_CONFIG): string[] {
-	return getServersForFile(config, file).map(([name]) => name);
+async function serverNames(file: string, config: LspConfig = DEFAULT_CONFIG): Promise<string[]> {
+	return (await getServersForFile(config, file)).map(([name]) => name);
 }
 
 /** Generic fake server config; tests override only the fields they exercise. */
@@ -397,7 +397,7 @@ function startClient(overrides: Partial<ServerConfig> = {}, root = cwd): Promise
 
 /** Make `loadConfig` (and so the LSP tool) see exactly `servers`. */
 function useServers(servers: Record<string, ServerConfig>): void {
-	vi.spyOn(lspConfig, "loadConfig").mockReturnValue({ servers });
+	vi.spyOn(lspConfig, "loadConfig").mockResolvedValue({ servers });
 }
 
 /** Run one LSP tool action rooted at `root` and return its text output. */
@@ -533,7 +533,7 @@ describe("lsp regressions", () => {
 		const unsavedPath = path.join(cwd, "unsaved.gd");
 		await Bun.write(filePath, "extends Node\n");
 		const fake = fakeServer();
-		const config = getServersForFile(loadConfig(cwd), filePath)[0]?.[1];
+		const config = (await getServersForFile(await loadConfig(cwd), filePath))[0]?.[1];
 		if (!config) throw new Error("Custom GDScript server was not loaded");
 
 		const client = await lspClient.getOrCreateClient(config, cwd, 1_000);
@@ -549,7 +549,7 @@ describe("lsp regressions", () => {
 	it("opens ERB templates in the bundled ruby-lsp as erb, which it would otherwise parse as Ruby", async () => {
 		const filePath = path.join(cwd, "_header.html.erb");
 		await Bun.write(filePath, "<h1><%= title %></h1>\n");
-		expect(serverNames(filePath)).toContain("ruby-lsp");
+		expect(await serverNames(filePath)).toContain("ruby-lsp");
 		const server = fakeServer();
 		const client = await lspClient.getOrCreateClient(DEFAULT_CONFIG.servers["ruby-lsp"], cwd, 1_000);
 		await lspClient.ensureFileOpen(client, filePath);
@@ -1679,7 +1679,7 @@ describe("lsp regressions", () => {
 		const localTsServer = path.join(cwd, "node_modules", ".bin", "typescript-language-server.exe");
 		await Bun.write(localTsServer, "");
 
-		expect(loadConfig(cwd).servers["typescript-language-server"]?.resolvedCommand).toBe(localTsServer);
+		expect((await loadConfig(cwd)).servers["typescript-language-server"]?.resolvedCommand).toBe(localTsServer);
 		expect(which).not.toHaveBeenCalledWith("typescript-language-server");
 	});
 
@@ -1733,7 +1733,7 @@ describe("lsp regressions", () => {
 			await writeTree(cwd, { "package.json": "{}", "node_modules/.bin/typescript-language-server": "", ...files });
 			if (tscLink) await fs.promises.symlink(tscLink, path.join(cwd, "node_modules", ".bin", "tsc"));
 
-			const config = loadConfig(cwd);
+			const config = await loadConfig(cwd);
 			if (!server) {
 				expect(Object.keys(config.servers)).toEqual(["typescript-native"]);
 				expect(config.servers["typescript-native"]).toMatchObject({
@@ -1761,7 +1761,7 @@ describe("lsp regressions", () => {
 			const originalPath = process.env.PATH;
 			process.env.PATH = `${path.dirname(tsc)}${path.delimiter}${originalPath ?? ""}`;
 			try {
-				const config = loadConfig(project);
+				const config = await loadConfig(project);
 				expect(Object.keys(config.servers)).toEqual(["typescript-native"]);
 				expect(config.servers["typescript-native"]?.resolvedCommand).toBe(tsc);
 			} finally {
@@ -1786,7 +1786,7 @@ describe("lsp regressions", () => {
 			await writeTree(cwd, { [marker]: "" });
 			await Bun.write(localBin, "");
 
-			expect(loadConfig(cwd).servers[server]?.resolvedCommand).toBe(localBin);
+			expect((await loadConfig(cwd)).servers[server]?.resolvedCommand).toBe(localBin);
 			expect(whichSpy).not.toHaveBeenCalledWith(binary);
 		} finally {
 			Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true, writable: true });
@@ -1799,8 +1799,8 @@ describe("lsp regressions", () => {
 		const spec = path.join(cwd, "Spec.tla");
 		await Bun.write(spec, "---- MODULE Spec ----\n====\n");
 
-		const config = loadConfig(cwd);
-		expect(serverNames(spec, config)).toEqual(["tlaplus"]);
+		const config = await loadConfig(cwd);
+		expect(await serverNames(spec, config)).toEqual(["tlaplus"]);
 		expect(config.servers.tlaplus?.resolvedCommand).toBe(resolved);
 	});
 
@@ -1837,9 +1837,9 @@ describe("lsp regressions", () => {
 
 		try {
 			await preloadPluginRoots(home, repo);
-			const config = loadConfig(repo);
+			const config = await loadConfig(repo);
 			expect(config.servers["csharp-ls"]).toMatchObject({ resolvedCommand: resolved, rootMarkers: ["."] });
-			expect(serverNames(path.join(repo, "Program.cs"), config)).toEqual(["csharp-ls"]);
+			expect(await serverNames(path.join(repo, "Program.cs"), config)).toEqual(["csharp-ls"]);
 		} finally {
 			// The preloaded plugin roots are process-global.
 			await preloadPluginRoots(path.join(cwd, "empty-home"), repo);
@@ -3194,7 +3194,7 @@ describe("lsp regressions", () => {
 		// `getConfig` caches the first `loadConfig` per cwd; creating `.omp/lsp.json` afterwards left the tool
 		// stuck on "No language servers configured". Both `reload *` and a bare `reload` must re-read config.
 		const server = { ...FAKE_TS, resolvedCommand: "/bin/true" };
-		const loadConfigSpy = vi.spyOn(lspConfig, "loadConfig").mockImplementation((): LspConfig => ({
+		const loadConfigSpy = vi.spyOn(lspConfig, "loadConfig").mockImplementation(async (): Promise<LspConfig> => ({
 			servers: loadConfigSpy.mock.calls.length === 1 ? {} : { "fake-lsp": server },
 		}));
 		const client = { proc: { kill: vi.fn() }, config: server, openFiles: new Map() } as unknown as LspClient;
@@ -3307,7 +3307,7 @@ describe("lsp regressions", () => {
 						watchFiles: false,
 					};
 					const name = scope === "workspace" ? config.command : "custom-typescript";
-					vi.spyOn(lspConfig, "loadConfig").mockReturnValue({ servers: { [name]: config } });
+					vi.spyOn(lspConfig, "loadConfig").mockResolvedValue({ servers: { [name]: config } });
 
 					const oldClient = await lspClient.getOrCreateClient(config, cwd, 5_000);
 					const tool = new LspTool(makeLspSession(cwd));
@@ -3662,17 +3662,17 @@ describe("lsp regressions", () => {
 	});
 
 	describe("bundled server defaults", () => {
-		it("routes CUDA, Elixir, and Python files to their servers in priority order", () => {
-			expect(serverNames("kernel.cu")).toContain("clangd");
-			expect(serverNames("kernel.cuh")).toContain("clangd");
-			expect(serverNames("app.pyi")).toContain("ty");
+		it("routes CUDA, Elixir, and Python files to their servers in priority order", async () => {
+			expect(await serverNames("kernel.cu")).toContain("clangd");
+			expect(await serverNames("kernel.cuh")).toContain("clangd");
+			expect(await serverNames("app.pyi")).toContain("ty");
 
-			const elixir = serverNames("lib/app.ex");
+			const elixir = await serverNames("lib/app.ex");
 			expect(elixir.indexOf("elixirls")).toBeGreaterThanOrEqual(0);
 			expect(elixir.indexOf("elixirls")).toBeLessThan(elixir.indexOf("expert"));
 
 			// ty sorts behind every existing Python primary; ruff (linter) sorts after ty.
-			const python = serverNames("app.py");
+			const python = await serverNames("app.py");
 			for (const primary of ["pyright", "basedpyright", "pylsp"]) {
 				expect(python).toContain(primary);
 				expect(python.indexOf(primary)).toBeLessThan(python.indexOf("ty"));
@@ -3686,12 +3686,12 @@ describe("lsp regressions", () => {
 				command === "ty" || command === "ruff" ? resolved(command) : null,
 			);
 			await Bun.write(path.join(cwd, "pyproject.toml"), '[project]\nname = "demo"\n');
-			const config = loadConfig(cwd);
+			const config = await loadConfig(cwd);
 			expect(config.servers.ty?.resolvedCommand).toBe(resolved("ty"));
 			expect(config.servers.ruff?.resolvedCommand).toBe(resolved("ruff"));
 			expect(config.servers.ruff?.isLinter).toBe(true);
 			expect(config.servers.ty?.isLinter).toBeFalsy();
-			const names = serverNames(path.join(cwd, "app.py"), config);
+			const names = await serverNames(path.join(cwd, "app.py"), config);
 			expect(names.indexOf("ty")).toBeLessThan(names.indexOf("ruff"));
 		});
 
@@ -3701,7 +3701,7 @@ describe("lsp regressions", () => {
 			vi.spyOn(piUtils, "$which").mockImplementation(() => null);
 			await Bun.write(path.join(cwd, "ty.toml"), "[configuration]\n");
 			await Bun.write(resolvedTy, '#!/bin/sh\nexec ty "$@"\n');
-			const ty = loadConfig(cwd).servers.ty;
+			const ty = (await loadConfig(cwd)).servers.ty;
 			expect(ty?.resolvedCommand).toBe(resolvedTy);
 			expect(ty?.command).toBe("ty");
 			expect(ty?.args).toEqual(["server"]);

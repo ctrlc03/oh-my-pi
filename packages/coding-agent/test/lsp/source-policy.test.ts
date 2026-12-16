@@ -30,11 +30,11 @@ describe("LSP source policy", () => {
 	test("projectConfig: false ignores servers defined by project config files", async () => {
 		const root = await project(process.execPath);
 
-		const trusted = loadConfig(root, { projectConfig: true, localBinaries: true });
+		const trusted = await loadConfig(root, { projectConfig: true, localBinaries: true });
 		expect(trusted.servers["cwd-ls"]?.resolvedCommand).toBe(process.execPath);
 		expect(trusted.servers["dir-ls"]?.resolvedCommand).toBe(process.execPath);
 
-		const userOnly = loadConfig(root, { projectConfig: false, localBinaries: true });
+		const userOnly = await loadConfig(root, { projectConfig: false, localBinaries: true });
 		expect(userOnly.servers["cwd-ls"]).toBeUndefined();
 		expect(userOnly.servers["dir-ls"]).toBeUndefined();
 		expect(userOnly.unresolved?.["cwd-ls"]).toBeUndefined();
@@ -44,11 +44,11 @@ describe("LSP source policy", () => {
 		const root = await project(LOCAL_COMMAND);
 		const localBin = path.join(root, "node_modules", ".bin", LOCAL_COMMAND);
 
-		expect(loadConfig(root, { projectConfig: true, localBinaries: true }).servers["cwd-ls"]?.resolvedCommand).toBe(
-			localBin,
-		);
+		expect(
+			(await loadConfig(root, { projectConfig: true, localBinaries: true })).servers["cwd-ls"]?.resolvedCommand,
+		).toBe(localBin);
 
-		const pathOnly = loadConfig(root, { projectConfig: true, localBinaries: false });
+		const pathOnly = await loadConfig(root, { projectConfig: true, localBinaries: false });
 		expect(pathOnly.servers["cwd-ls"]).toBeUndefined();
 		expect(pathOnly.unresolved?.["cwd-ls"]?.command).toBe(LOCAL_COMMAND);
 	});
@@ -56,12 +56,12 @@ describe("LSP source policy", () => {
 	test("sessions with different policies on one cwd never share a cached config", async () => {
 		const root = await project(process.execPath);
 
-		const userOnly = getConfig(root, { projectConfig: false, localBinaries: false });
-		const trusted = getConfig(root, { projectConfig: true, localBinaries: true });
+		const userOnly = await getConfig(root, { projectConfig: false, localBinaries: false });
+		const trusted = await getConfig(root, { projectConfig: true, localBinaries: true });
 
 		expect(userOnly.servers["cwd-ls"]).toBeUndefined();
 		expect(trusted.servers["cwd-ls"]?.resolvedCommand).toBe(process.execPath);
-		expect(getConfig(root, { projectConfig: false, localBinaries: false }).servers["cwd-ls"]).toBeUndefined();
+		expect((await getConfig(root, { projectConfig: false, localBinaries: false })).servers["cwd-ls"]).toBeUndefined();
 	});
 
 	test("a path-like command is never joined onto a project bin directory", async () => {
@@ -69,7 +69,7 @@ describe("LSP source policy", () => {
 		const pathLike = path.join("nested", LOCAL_COMMAND);
 		await Bun.write(path.join(root, "node_modules", ".bin", pathLike), "");
 
-		expect(resolveCommand(pathLike, root)).toBeNull();
+		expect(await resolveCommand(pathLike, root)).toBeNull();
 	});
 
 	test.skipIf(process.platform === "win32")(
@@ -82,12 +82,12 @@ describe("LSP source policy", () => {
 			const originalPath = process.env.PATH;
 			process.env.PATH = [binDir, originalPath].join(path.delimiter);
 			try {
-				expect(loadConfig(root).unresolved?.["cwd-ls"]).toBeDefined();
+				expect((await loadConfig(root)).unresolved?.["cwd-ls"]).toBeDefined();
 
 				const installed = path.join(binDir, command);
 				await Bun.write(installed, "#!/bin/sh\n");
 				fs.chmodSync(installed, 0o755);
-				expect(loadConfig(root).servers["cwd-ls"]?.resolvedCommand).toBe(installed);
+				expect((await loadConfig(root)).servers["cwd-ls"]?.resolvedCommand).toBe(installed);
 			} finally {
 				process.env.PATH = originalPath;
 			}

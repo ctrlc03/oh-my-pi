@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { APP_NAME, USER_AGENT, VERSION } from "@oh-my-pi/pi-utils/dirs";
 import { embeddedAddonFiles, type NativeEmbedTarget } from "../../natives/scripts/embed-native";
 import { author } from "../package.json" with { type: "json" };
+import { UPSTREAM_RELEASE_REPO } from "../src/build-identity";
 import { buildDocsIndexPayload } from "./generate-docs-index";
 import { embeddedRelayExtensionFiles } from "./embed-relay-extension";
 import { createJsonParsePlugin } from "./json-parse-plugin";
@@ -34,6 +35,13 @@ export interface CodingAgentCompileOptions {
 	readonly target?: Bun.Build.CompileTarget;
 	/** Optional unmodified Bun executable used as the standalone runtime template. */
 	readonly executablePath?: string;
+	/** Release stream baked into the binary: `omp update` follows this repository's releases. Omitted → upstream, no tag. */
+	readonly release?: { readonly repo: string; readonly tag: string };
+	/**
+	 * In-memory module overrides merged into the bundle next to the embedded addons (`Bun.build({ files })`): modules
+	 * that are null placeholders on disk and filled in for a standalone build, such as the collab companion's web app.
+	 */
+	readonly extraFiles?: Readonly<Record<string, string | Uint8Array>>;
 	/** Match release builds that minify identifiers while retaining names. */
 	readonly minifyIdentifiers?: boolean;
 	/** Disable Bun's built-in Darwin signing before the caller re-signs. */
@@ -69,9 +77,12 @@ export async function compileCodingAgent(options: CodingAgentCompileOptions): Pr
 			files: {
 				...(options.native ? await embeddedAddonFiles(options.native) : {}),
 				...(await embeddedRelayExtensionFiles()),
+				...options.extraFiles,
 			},
 			define: {
 				"process.env.PI_COMPILED": JSON.stringify("true"),
+				"process.env.PI_RELEASE_REPO": JSON.stringify(options.release?.repo ?? UPSTREAM_RELEASE_REPO),
+				"process.env.PI_BUILD_TAG": JSON.stringify(options.release?.tag ?? ""),
 				"process.env.PI_DOCS_EMBED": JSON.stringify((await buildDocsIndexPayload()).payload),
 			},
 			// Precompiled bytecode skips parsing the ~20 MB bundle at boot:

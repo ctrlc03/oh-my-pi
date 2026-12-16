@@ -38,6 +38,7 @@ import { withProbedThinking } from "./thinking-probe";
 import { getEnvApiKey } from "./env-api-key";
 import * as AIError from "./error";
 import { ProviderHttpError } from "./error";
+import { assertProviderAllowedInPrivateMode } from "./private-mode";
 import { assertProviderEnabled } from "./registry/oauth";
 import { isConcurrencyCapExclusion, isUsageLimitOutcome } from "./error/rate-limit";
 import type { BedrockOptions } from "./providers/amazon-bedrock";
@@ -529,6 +530,8 @@ export function stream<TApi extends Api>(
 	context: Context,
 	options?: OptionsForApi<TApi>,
 ): AssistantMessageEventStream {
+	// Fail closed before header resolution, auth, or any transport work.
+	assertProviderAllowedInPrivateMode(model.provider);
 	return withThinkingLoopGuard(model, context, options, (ctx, opts) => streamUnguarded(model, ctx, opts));
 }
 
@@ -572,6 +575,7 @@ function streamDispatch<TApi extends Api>(
 ): AssistantMessageEventStream {
 	// A provider turned off in its auth rules is never called, even with a key passed in directly.
 	assertProviderEnabled(model.provider);
+	assertProviderAllowedInPrivateMode(model.provider);
 	const requestOptions = withSupportedSamplingParams(
 		model,
 		withTransportFetch(model, (options || {}) as StreamOptions),
@@ -880,6 +884,7 @@ export function streamSimple<TApi extends Api>(
 	context: Context,
 	options?: SimpleStreamOptions,
 ): AssistantMessageEventStream {
+	assertProviderAllowedInPrivateMode(model.provider);
 	return withThinkingLoopGuard(model, context, withInferenceSessionId(options), (ctx, opts) =>
 		streamSimpleAttempt(model, ctx, opts),
 	);

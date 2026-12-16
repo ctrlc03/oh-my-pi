@@ -1122,12 +1122,23 @@ describe("omp usage accounts", () => {
 		vi.spyOn(authStorage, "close").mockImplementation(() => {});
 
 		try {
-			type Listed = { provider: string; identityKey: string; orgName?: string };
+			type Listed = {
+				provider: string;
+				identityKey: string;
+				orgName?: string;
+				email?: string;
+				accountId?: string;
+			};
 			const { accounts } = await runUsageJson<{ accounts: Listed[] }>({ action: "accounts" });
 			expect(accounts).toEqual([
-				{ provider: "anthropic", identityKey: "email:dev@example.com|org:org-team", orgName: "Team" },
-				{ provider: "anthropic", identityKey: "email:dev@example.com|org:org-personal" },
-				{ provider: "openai-codex", identityKey: "account:acct-codex" },
+				{
+					provider: "anthropic",
+					identityKey: "email:dev@example.com|org:org-team",
+					orgName: "Team",
+					email: "dev@example.com",
+				},
+				{ provider: "anthropic", identityKey: "email:dev@example.com|org:org-personal", email: "dev@example.com" },
+				{ provider: "openai-codex", identityKey: "account:acct-codex", accountId: "acct-codex" },
 			]);
 			// Each listed key, used as a pool, routes a session to exactly that account.
 			for (const [index, account] of accounts.entries()) {
@@ -1142,6 +1153,52 @@ describe("omp usage accounts", () => {
 			for (const account of accounts) expect(text).toContain(account.identityKey);
 			expect(text).not.toMatch(/access-|refresh-|sk-stored/);
 		} finally {
+			vi.restoreAllMocks();
+			authStorage.close();
+		}
+	});
+});
+
+describe("omp usage use", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("marks the account new sessions start on, only for an account a store carries, and clears it with auto", async () => {
+		const authStorage = memoryAuthStorage();
+		await authStorage.credentials.set("anthropic", [
+			oauth("access-a", { email: "a@example.com" }),
+			oauth("access-b", { email: "b@example.com" }),
+		]);
+		const settings = Settings.isolated();
+		useUsageEnv(authStorage, settings);
+		vi.spyOn(Settings, "init").mockResolvedValue(settings);
+		vi.spyOn(authStorage, "close").mockImplementation(() => {});
+		const out = captureOutput();
+		const preferred = async (): Promise<string[]> => {
+			out.stdout = "";
+			await runUsageCommand({ action: "accounts", json: true });
+			const listed = JSON.parse(out.stdout) as { accounts: Array<{ identityKey: string; preferred?: true }> };
+			return listed.accounts.filter(account => account.preferred).map(account => account.identityKey);
+		};
+
+		try {
+			expect(await preferred()).toEqual([]);
+
+			await runUsageCommand({ action: "use", target: "anthropic/email:b@example.com" });
+			expect(await preferred()).toEqual(["email:b@example.com"]);
+
+			// A key no stored account carries is refused, and the choice stays.
+			process.exitCode = 0;
+			await runUsageCommand({ action: "use", target: "anthropic/email:typo@example.com" });
+			expect(process.exitCode).toBe(1);
+			expect(out.stderr).toContain("No OAuth account");
+			expect(await preferred()).toEqual(["email:b@example.com"]);
+
+			await runUsageCommand({ action: "use", target: "anthropic/auto" });
+			expect(await preferred()).toEqual([]);
+		} finally {
+			process.exitCode = 0;
 			vi.restoreAllMocks();
 			authStorage.close();
 		}

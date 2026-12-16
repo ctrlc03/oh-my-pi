@@ -600,10 +600,17 @@ export class ExtensionUiController {
 			checkedIndices: dialogOptions?.checkedIndices ? [...dialogOptions.checkedIndices] : undefined,
 			markableCount: dialogOptions?.markableCount,
 			helpText: dialogOptions?.helpText,
-			...(extra?.kind === "permission" ? { approval: true } : {}),
+			...(dialogOptions?.approval
+				? { approval: dialogOptions.approval }
+				: extra?.kind === "permission"
+					? { approval: true }
+					: {}),
 		};
-		return this.#raceCollabDialog(request, dialogOptions?.signal, signal =>
-			this.showHookSelector(title, options, { ...dialogOptions, signal }, extra),
+		return this.#raceCollabDialog(
+			request,
+			dialogOptions?.signal,
+			signal => this.showHookSelector(title, options, { ...dialogOptions, signal }, extra),
+			dialogOptions?.onAnswer,
 		);
 	}
 
@@ -649,79 +656,83 @@ export class ExtensionUiController {
 			}
 		});
 		try {
-			const choice = await this.#raceCollabDialog(request, linkedSignal(dialogOptions?.signal, steered), signal =>
-				this.#presentDialog({ kind: "permission", msg: prompt.compact }, signal, settle => {
-					const composer = this.ctx.composer;
-					const grants = prompt.grants ?? [];
-					const answer = (choice: ApprovalChoice): void => {
-						if (choice.kind === "once") settle(onceLabel);
-						else if (choice.kind === "session") settle(sessionLabel);
-						else {
-							const grant = grants[choice.index];
-							settle(grant && (choice.remember ? grant.alwaysLabel : grant.label));
-						}
-					};
-					// Keep focus on the dialog, but give edits, pastes and undo to the real composer field.
-					const field = composer.field;
-					const path = pathTo([composer.node], field);
-					const fieldContext = () =>
-						widgetContext(path, {
-							focus: node => this.ctx.shell.focus(node),
-							pageRows: this.ctx.shell.size().rows,
-						});
-					this.ctx.closeLinkBrowser();
-					// Right over the composer, which stays and takes the typing the dialog hands it.
-					const slot = this.ctx.shell.dock.slot("approval");
-					let node: UiNode | undefined;
-					slot.set(
-						() =>
-							(node = singleNode(
-								ApprovalDialog({
-									prompt: prompt.compact,
-									onApprove: answer,
-									onDeny: () => settle("Deny"),
-									options: {
-										fullPrompt: prompt.full,
-										shellCommand: prompt.shellCommand,
-										strictKeys: cfgToolsApprovalKeys.get(this.ctx.settings) === "strict",
-										timeout: dialogOptions?.timeout,
-										onTimeout: dialogOptions?.onTimeout,
-										onTimeoutStart: dialogOptions?.onTimeoutStart,
-										onTimeoutReset: dialogOptions?.onTimeoutReset,
-										...(sessionLabel ? { session: { label: sessionLabel } } : {}),
-										...(grants.length > 0 ? { grants } : {}),
-										draft: {
-											hasDraft: () => composer.text().length > 0 || composer.pendingImages.length > 0,
-											handleInput: key => {
-												if (this.ctx.keybindings.matches(key, "app.clear")) composer.clearDraft();
-												else if (this.ctx.keybindings.matches(key, "app.clipboard.pasteImage"))
-													void this.ctx.handleImagePaste();
-												else if (!composer.handleDraftKey(key))
-													widgetFor(field)?.key?.(field, key, fieldContext());
-											},
-											handlePaste: paste => {
-												if (!bubblePaste(path, paste))
-													widgetFor(field)?.paste?.(field, paste, fieldContext());
+			const choice = await this.#raceCollabDialog(
+				request,
+				linkedSignal(dialogOptions?.signal, steered),
+				signal =>
+					this.#presentDialog({ kind: "permission", msg: prompt.compact }, signal, settle => {
+						const composer = this.ctx.composer;
+						const grants = prompt.grants ?? [];
+						const answer = (choice: ApprovalChoice): void => {
+							if (choice.kind === "once") settle(onceLabel);
+							else if (choice.kind === "session") settle(sessionLabel);
+							else {
+								const grant = grants[choice.index];
+								settle(grant && (choice.remember ? grant.alwaysLabel : grant.label));
+							}
+						};
+						// Keep focus on the dialog, but give edits, pastes and undo to the real composer field.
+						const field = composer.field;
+						const path = pathTo([composer.node], field);
+						const fieldContext = () =>
+							widgetContext(path, {
+								focus: node => this.ctx.shell.focus(node),
+								pageRows: this.ctx.shell.size().rows,
+							});
+						this.ctx.closeLinkBrowser();
+						// Right over the composer, which stays and takes the typing the dialog hands it.
+						const slot = this.ctx.shell.dock.slot("approval");
+						let node: UiNode | undefined;
+						slot.set(
+							() =>
+								(node = singleNode(
+									ApprovalDialog({
+										prompt: prompt.compact,
+										onApprove: answer,
+										onDeny: () => settle("Deny"),
+										options: {
+											fullPrompt: prompt.full,
+											shellCommand: prompt.shellCommand,
+											strictKeys: cfgToolsApprovalKeys.get(this.ctx.settings) === "strict",
+											timeout: dialogOptions?.timeout,
+											onTimeout: dialogOptions?.onTimeout,
+											onTimeoutStart: dialogOptions?.onTimeoutStart,
+											onTimeoutReset: dialogOptions?.onTimeoutReset,
+											...(sessionLabel ? { session: { label: sessionLabel } } : {}),
+											...(grants.length > 0 ? { grants } : {}),
+											draft: {
+												hasDraft: () => composer.text().length > 0 || composer.pendingImages.length > 0,
+												handleInput: key => {
+													if (this.ctx.keybindings.matches(key, "app.clear")) composer.clearDraft();
+													else if (this.ctx.keybindings.matches(key, "app.clipboard.pasteImage"))
+														void this.ctx.handleImagePaste();
+													else if (!composer.handleDraftKey(key))
+														widgetFor(field)?.key?.(field, key, fieldContext());
+												},
+												handlePaste: paste => {
+													if (!bubblePaste(path, paste))
+														widgetFor(field)?.paste?.(field, paste, fieldContext());
+												},
 											},
 										},
-									},
-								}),
-							)),
-					);
-					// The dialog holds focus, so the draft's terminal caret follows the dialog's focus.
-					const releaseCaretFocus = node ? composer.lendCaretFocus(node) : () => {};
-					if (node) this.ctx.shell.focus(node);
-					// Its submissions steer this (main) session, even from a focused agent's view.
-					this.ctx.approvalOwnsComposer = true;
-					const releaseComposerOwner = node ? this.#claimComposerOwner(node, () => true) : () => {};
-					return () => {
-						this.ctx.approvalOwnsComposer = false;
-						releaseCaretFocus();
-						releaseComposerOwner();
-						slot.clear();
-						this.#focusComposer();
-					};
-				}),
+									}),
+								)),
+						);
+						// The dialog holds focus, so the draft's terminal caret follows the dialog's focus.
+						const releaseCaretFocus = node ? composer.lendCaretFocus(node) : () => {};
+						if (node) this.ctx.shell.focus(node);
+						// Its submissions steer this (main) session, even from a focused agent's view.
+						this.ctx.approvalOwnsComposer = true;
+						const releaseComposerOwner = node ? this.#claimComposerOwner(node, () => true) : () => {};
+						return () => {
+							this.ctx.approvalOwnsComposer = false;
+							releaseCaretFocus();
+							releaseComposerOwner();
+							slot.clear();
+							this.#focusComposer();
+						};
+					}),
+				dialogOptions?.onAnswer,
 			);
 			return approvalAnswerForChoice(prompt, choice);
 		} finally {
@@ -790,11 +801,16 @@ export class ExtensionUiController {
 		signal: AbortSignal | undefined,
 		local: (signal: AbortSignal | undefined) => Promise<T | undefined>,
 		remote: (host: CollabHost, signal: AbortSignal) => Promise<GuestResult<T | undefined>> | null,
+		onAnswer?: (source: "local" | "remote") => void,
 	): Promise<T | undefined> {
 		const host = this.ctx.collabHost;
 		const remoteAbort = new AbortController();
 		const remoteResult = host ? remote(host, linkedSignal(signal, remoteAbort)) : null;
-		if (!remoteResult) return local(signal);
+		if (!remoteResult) {
+			const value = await local(signal);
+			onAnswer?.("local");
+			return value;
+		}
 		const localAbort = new AbortController();
 		const localWinner = local(linkedSignal(signal, localAbort)).then(value => ({ remote: false, value }));
 		const winner = await Promise.race([
@@ -809,6 +825,7 @@ export class ExtensionUiController {
 			),
 		]);
 		(winner.remote ? localAbort : remoteAbort).abort();
+		onAnswer?.(winner.remote ? "remote" : "local");
 		return winner.value;
 	}
 
@@ -817,9 +834,13 @@ export class ExtensionUiController {
 		request: CollabUiRequestDraft,
 		signal: AbortSignal | undefined,
 		local: (signal: AbortSignal | undefined) => Promise<string | undefined>,
+		onAnswer?: (source: "local" | "remote") => void,
 	): Promise<string | undefined> {
-		return this.#raceGuest(signal, local, (host, remoteSignal) =>
-			host.requestGuestUi(request, remoteSignal, { retainOnReconnect: true }),
+		return this.#raceGuest(
+			signal,
+			local,
+			(host, remoteSignal) => host.requestGuestUi(request, remoteSignal, { retainOnReconnect: true }),
+			onAnswer,
 		);
 	}
 

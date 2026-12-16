@@ -8,6 +8,7 @@ import type {
 } from "@oh-my-pi/pi-agent-core";
 
 import { formatBytes, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { highStakesDecision } from "../high-stakes/gate";
 import githubDescription from "../prompts/tools/github.md" with { type: "text" };
 import { github } from "../utils/github";
 import type { ToolSession } from ".";
@@ -181,6 +182,14 @@ export class GithubTool implements AgentTool<typeof githubSchema, GhToolDetails>
 	readonly name = "github";
 	readonly approval = (args: unknown): ToolApprovalDecision => {
 		const op = (args as Partial<GithubInput>).op;
+		if (op === "pr_create" || op === "pr_push") {
+			const stakes = highStakesDecision({
+				cwd: this.#session.cwd,
+				agentDir: this.#session.settings.getAgentDir(),
+				githubOp: op,
+			});
+			if (stakes) return stakes;
+		}
 		return typeof op === "string" && Object.hasOwn(GITHUB_OPS, op) && GITHUB_OPS[op as GithubInput["op"]].readonly
 			? "read"
 			: "exec";

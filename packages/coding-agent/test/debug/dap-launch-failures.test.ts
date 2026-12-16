@@ -415,7 +415,7 @@ describe("DebugTool launch validation", () => {
 	}
 
 	function selectAdapter(selection: dapModule.LaunchAdapterSelection) {
-		spyOn(dapModule, "selectLaunchAdapter").mockReturnValue(selection);
+		spyOn(dapModule, "selectLaunchAdapter").mockResolvedValue(selection);
 	}
 
 	/** Stops `dapSessionManager.launch` and returns the options it was called with. */

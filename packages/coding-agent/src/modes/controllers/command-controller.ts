@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -50,10 +51,15 @@ import type { WorkingSpec } from "../../ui/dock";
 import { continuesConversation } from "../utils/conversation-position";
 import { compactionLabel } from "../../session/compaction/labels";
 import { completedCompactionMethod } from "../../session/compaction/presentation";
-import { computeSessionContextBreakdown, estimateSessionSnapcompactSavings } from "../../session/context-usage-runtime";
+import {
+	CONTEXT_ITEM_ROWS,
+	computeSessionContextBreakdown,
+	estimateSessionSnapcompactSavings,
+} from "../../session/context-usage-runtime";
 import { buildSessionContextView } from "../../session/context-view";
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
 import { announceSessionMove, isEmptySession } from "../../session/session-move-notice";
+import { type ContextPruneOutcome, pruneContextSelectors } from "../../slash-commands/helpers/context-report";
 import { sessionModeRows } from "../../slash-commands/helpers/session-modes";
 import { buildToolsMarkdown } from "../../slash-commands/helpers/tools-markdown";
 import type { AgentSession, AsyncJobSnapshotItem } from "../../session/agent-session";
@@ -574,6 +580,12 @@ export class CommandController {
 	}
 
 	async handleShareCommand(): Promise<void> {
+		if (isPrivateModeActive()) {
+			this.ctx.showError(
+				"A private session cannot be shared: sharing uploads the transcript to an external service.",
+			);
+			return;
+		}
 		const session = this.ctx.commandSession();
 		if (!session) return;
 		let customShare: LoadedCustomShare | null;
@@ -1124,7 +1136,7 @@ export class CommandController {
 		const epoch = this.#reportEpoch;
 		const snapcompact = await estimateSessionSnapcompactSavings(session);
 		if (epoch !== this.#reportEpoch || session !== this.ctx.viewSession) return;
-		const breakdown = computeSessionContextBreakdown(session, snapcompact);
+		const breakdown = computeSessionContextBreakdown(session, snapcompact, CONTEXT_ITEM_ROWS);
 		if (!(breakdown.contextWindow > 0) || !Number.isFinite(breakdown.contextWindow)) {
 			this.ctx.showWarning("Context usage is unavailable: the model's context window is unknown or invalid.");
 			return;
@@ -1153,6 +1165,50 @@ export class CommandController {
 			},
 			onKey: key => model.key(key.id),
 		});
+	}
+
+	/**
+	 * `/context prune`: with ranks (or item ids) prune those items; without,
+	 * list the prunable ones in a selector and keep pruning the picked item
+	 * until the selector is dismissed.
+	 */
+	async handleContextPruneCommand(selectors: string[]): Promise<void> {
+		if (selectors.length > 0) {
+			await this.#pruneContextItems(selectors);
+			return;
+		}
+		for (;;) {
+			const items = this.ctx.session.getContextItems();
+			const prunable = items.filter(item => item.targets.length > 0).slice(0, CONTEXT_ITEM_ROWS * 2);
+			if (prunable.length === 0) {
+				this.ctx.showStatus("Nothing prunable in the context.");
+				return;
+			}
+			const options = prunable.map(
+				item => `${item.label} — ${item.tokens.toLocaleString()} tokens (${(item.share * 100).toFixed(1)}%)`,
+			);
+			const choice = await this.ctx.showHookSelector("Prune context (Esc to finish)", options);
+			const picked = choice === undefined ? undefined : prunable[options.indexOf(choice)];
+			if (!picked || !(await this.#pruneContextItems([picked.id]))) return;
+		}
+	}
+
+	async #pruneContextItems(selectors: string[]): Promise<boolean> {
+		let outcome: ContextPruneOutcome;
+		try {
+			outcome = await pruneContextSelectors(this.ctx.session, selectors);
+		} catch (error) {
+			this.ctx.showError(`Context prune failed: ${error instanceof Error ? error.message : String(error)}`);
+			return false;
+		}
+		if (!outcome.ok) {
+			this.ctx.showWarning(outcome.text);
+			return false;
+		}
+		this.ctx.rebuildChatFromMessages();
+		this.ctx.statusLine.refresh();
+		this.ctx.showStatus(outcome.text);
+		return true;
 	}
 
 	async handleMemoryCommand(text: string): Promise<void> {

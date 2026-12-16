@@ -487,6 +487,10 @@
 			"types": "./src/secrets/*.ts",
 			"import": "./src/secrets/*.ts"
 		},
+		"./schedule/*": {
+			"types": "./src/schedule/*.ts",
+			"import": "./src/schedule/*.ts"
+		},
 		"./session/*": {
 			"types": "./src/session/*.ts",
 			"import": "./src/session/*.ts"
@@ -534,6 +538,10 @@
 		"./utils/*": {
 			"types": "./src/utils/*.ts",
 			"import": "./src/utils/*.ts"
+		},
+		"./vm/*": {
+			"types": "./src/vm/*.ts",
+			"import": "./src/vm/*.ts"
 		},
 		"./web/*": {
 			"types": "./src/web/*.ts",

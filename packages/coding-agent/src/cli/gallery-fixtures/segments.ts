@@ -117,6 +117,11 @@ function variantsFor(id: StatusLineSegmentId): readonly SegmentVariantSpec[] {
 				{ label: "goal complete", facts: goal("complete") },
 				{ label: "goal budget warning", facts: goal("budget-limited") },
 				{ label: "goal dropped", facts: goal("dropped") },
+				{ label: "agent profile", facts: { agentProfile: "review" } },
+				{
+					label: "private, with plan mode",
+					facts: { privateSession: true, plan: true },
+				},
 			];
 		}
 		case "path":
@@ -233,6 +238,12 @@ function variantsFor(id: StatusLineSegmentId): readonly SegmentVariantSpec[] {
 				{ label: "not cached — expired", facts: { promptCache: GALLERY_PROMPT_CACHE.coldExpired } },
 				{ label: "not cached — model changed", facts: { promptCache: GALLERY_PROMPT_CACHE.coldModel } },
 				{ label: "hidden (nothing to report)" },
+			];
+		case "cache_last":
+			return [
+				{ label: "warm prefix", facts: { lastCacheHitPct: 96 } },
+				{ label: "prefix lost", facts: { lastCacheHitPct: 0 } },
+				{ label: "hidden (no request yet)" },
 			];
 		case "subagents":
 			return [{ label: "running", facts: { subagents: 3 } }];

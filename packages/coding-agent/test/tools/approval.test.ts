@@ -982,6 +982,20 @@ describe("compound bash approval prompts", () => {
 			"  ✓ git status -s dir6 (allowed: git status*)",
 			"  ? rm -rf / (critical pattern)",
 		]);
+
+		// A sandbox escalation on a long chain stays visible in the compact view; only segments are elided.
+		await requestApproval(
+			ui,
+			bash,
+			{ command: longChain, escalate: "full", justification: "needs ~/.ssh" },
+			{ broker: null },
+		);
+		expect(prompts[1]!.compact.split("\n").slice(-3)).toEqual([
+			"  ? rm -rf / (critical pattern)",
+			"Sandbox escalation: full",
+			"Justification: needs ~/.ssh",
+		]);
+
 		// Critical segment is flagged even if an allow rule would otherwise match.
 		const rmAllowed = createBashTool(compound(["git status*", "allow"], ["rm *", "allow"]));
 		expect(promptLines(rmAllowed, { command: "git status && rm -rf /" })).toEqual(

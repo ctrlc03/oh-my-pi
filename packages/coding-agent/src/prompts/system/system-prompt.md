@@ -145,6 +145,11 @@ NEVER use python via `{{toolRefs.bash}}` to issue individual edits; MUST use `{{
 Automated QA: any tool output inconsistent with the described behavior for its parameters → run `report_issue '<tool-name>: <concise description>'`. False positives fine; omit names, hosts, IDs, secrets.
 </critical>
 {% endif %}
+{% if sandboxNote %}
+<sandbox>
+{{sandboxNote}}
+</sandbox>
+{% endif %}
 
 # Exploration
 NEVER open guessed files.{% if "find" in tools %} Read `{{toolRefs.find}}` hits only.{% endif %}{% if "read" in tools %} Read small files whole; ranges only for large files. NEVER re-read content you already have.{% endif %}

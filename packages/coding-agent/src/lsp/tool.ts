@@ -48,7 +48,7 @@ import {
 } from "./client";
 import { getLinterClient } from "./clients";
 import { locationsNotMentioning, missingOccurrencesNote } from "./completeness";
-import { configCache, describeMissingServers, getConfig, getServersForFile } from "./config";
+import { configCache, describeMissingServers, getConfig, getServersForFile, type LspConfig } from "./config";
 import {
 	formatLocationWithContext,
 	hasRustWorkspaceAncestor,
@@ -73,7 +73,7 @@ import {
 } from "./edits";
 import { detectLspmux } from "./lspmux";
 import {
-	getLspServerForFile,
+	getLspServerForFileByPath,
 	getLspServers,
 	getLspServersForFile,
 	isMethodNotFoundError,
@@ -298,9 +298,16 @@ async function offTargetNote(
 		.slice(0, 3)
 		.map(location => formatLocation(location, cwd))
 		.join(", ");
-	const hasCompileDb = ["compile_commands.json", path.join("build", "compile_commands.json")].some(file =>
-		fs.existsSync(path.join(cwd, file)),
-	);
+	// Asynchronous, and only for clangd: a folder awaiting a privacy prompt must not hold the event loop.
+	const hasCompileDb =
+		serverName === "clangd" &&
+		(
+			await Promise.all(
+				["compile_commands.json", path.join("build", "compile_commands.json")].map(file =>
+					Bun.file(path.join(cwd, file)).exists(),
+				),
+			)
+		).some(Boolean);
 	const clangdHint =
 		serverName === "clangd" && !hasCompileDb
 			? "; clangd has no compile_commands.json and is parsing with fallback flags"
@@ -450,7 +457,16 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 		};
 
 		const sourcePolicy = cfgOperatorLspSources.get(this.session.settings);
-		const config = getConfig(this.session.cwd, sourcePolicy);
+		// Configuration is cached per cwd and policy; actions that route over the whole map load it once here, so they
+		// are bound by the call's own deadline as one budget. Actions about a single file resolve their server per file
+		// against the same cache; their probe reads at most the folders that question needs, so a folder whose privacy
+		// prompt is still unanswered can delay them but never a map-wide walk.
+		const config = await Promise.race([
+			getConfig(this.session.cwd, sourcePolicy),
+			// `untilAborted` cannot drop an in-flight read, so an unanswered prompt delays this row no longer than its
+			// own timeout; the promise result is still discarded and the cache finishes populating on its own.
+			untilAborted(signal, () => new Promise<LspConfig>(() => {})),
+		]);
 
 		// Status action doesn't need a file
 		if (action === "status") {
@@ -586,9 +602,11 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 				}
 				throwIfAborted(signal);
 				const resolved = resolveToCwd(target, this.session.cwd);
-				const servers = getServersForFile(config, resolved);
+				// Diagnostics run whether or not the primary server matches, so consult every server for the file.
+				const config = await getConfig(this.session.cwd, sourcePolicy);
+				const servers = await getServersForFile(config, resolved);
 				if (servers.length === 0) {
-					results.push(`${statusSymbol("error")} ${target}: ${describeMissingServers(config, resolved)}`);
+					results.push(`${statusSymbol("error")} ${target}: ${await describeMissingServers(config, resolved)}`);
 					continue;
 				}
 
@@ -876,18 +894,20 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			// language servers and hit the wall-clock timeout. A server only has
 			// something useful to say about a rename if it understands one of the
 			// affected file extensions.
+			// The config cache is warm for this cwd; reading it adds no file-system work to the rename.
+			const config = await getConfig(this.session.cwd, sourcePolicy);
 			const allLspServers = getLspServers(config);
 			const relevantNames = new Set<string>();
-			const collectRelevant = (filePath: string) => {
-				for (const [name] of getLspServersForFile(config, filePath)) {
+			const collectRelevant = async (filePath: string) => {
+				for (const [name] of await getLspServersForFile(config, filePath)) {
 					relevantNames.add(name);
 				}
 			};
-			collectRelevant(source);
-			collectRelevant(dest);
+			await collectRelevant(source);
+			await collectRelevant(dest);
 			for (const pair of pairs) {
-				collectRelevant(uriToFile(pair.oldUri));
-				collectRelevant(uriToFile(pair.newUri));
+				await collectRelevant(uriToFile(pair.oldUri));
+				await collectRelevant(uriToFile(pair.newUri));
 			}
 			const servers = allLspServers.filter(([name]) => relevantNames.has(name));
 			const respondingServers = new Set<string>();
@@ -1166,7 +1186,10 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			let serverList: Array<[string, ServerConfig]>;
 			if (file && file !== "*") {
 				const resolved = resolveToCwd(file, this.session.cwd);
-				serverList = getLspServersForFile(config, resolved);
+				// Per-file resolution: a single file's capabilities must not wait on a privacy prompt blocking the
+				// sibling-project walk a full-map load would perform.
+				const one = await getLspServerForFileByPath(this.session.cwd, resolved, sourcePolicy);
+				serverList = one ? [one] : [];
 				if (serverList.length === 0) {
 					return {
 						content: [{ type: "text", text: "No language server found for this file" }],
@@ -1174,6 +1197,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					};
 				}
 			} else {
+				const config = await getConfig(this.session.cwd, sourcePolicy);
 				serverList = getLspServers(config);
 			}
 
@@ -1232,7 +1256,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			let resolvedTarget: string | null = null;
 			if (file && file !== "*") {
 				resolvedTarget = resolveToCwd(file, this.session.cwd);
-				chosenServer = getLspServerForFile(config, resolvedTarget);
+				// Resolve the server for this one file instead of holding the whole workspace config: the probe
+				// stops early at the first root marker hit.
+				chosenServer = await getLspServerForFileByPath(this.session.cwd, resolvedTarget, sourcePolicy);
 				if (!chosenServer) {
 					return {
 						content: [{ type: "text", text: "No language server found for this file" }],
@@ -1240,7 +1266,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					};
 				}
 			} else {
-				const all = getLspServers(config);
+				// A raw request with no file targets the session root, so resolve over the workspace config there.
+				const all = getLspServers(await getConfig(this.session.cwd, sourcePolicy));
 				if (all.length === 0) {
 					return {
 						content: [{ type: "text", text: "No language servers configured" }],
@@ -1337,7 +1364,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					details: { action, success: false, request: params },
 				};
 			}
-			const servers = getLspServers(config);
+			const servers = getLspServers(await getConfig(this.session.cwd, sourcePolicy));
 			if (servers.length === 0) {
 				return {
 					content: [{ type: "text", text: "No language server found for this action" }],
@@ -1451,9 +1478,11 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			// disk. Drop the per-cwd cache entry so `.omp/lsp.json`, root markers,
 			// and plugin configs added after the first LSP call become visible —
 			// otherwise `getConfig` returns the first observation for the rest of
-			// the process lifetime (#3546).
+			// the process lifetime (#3546). The walk stays cached beyond this row: it is a request, not a channel,
+			// and a folder still holding an unanswered privacy prompt gives up at the row deadline like any other
+			// slow step instead of blocking the companion indefinitely.
 			configCache.delete(this.session.cwd);
-			const refreshedConfig = getConfig(this.session.cwd, sourcePolicy);
+			const refreshedConfig = await getConfig(this.session.cwd, sourcePolicy);
 			reconcileIdleChecker();
 			const servers = getLspServers(refreshedConfig);
 			// Identity-aware client keys make a changed server resolve to a fresh
@@ -1500,14 +1529,14 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			};
 		}
 
-		const candidates = resolvedFile ? getLspServersForFile(config, resolvedFile) : [];
+		const candidates = resolvedFile ? await getLspServersForFile(config, resolvedFile) : [];
 		if (candidates.length === 0) {
 			return {
 				content: [
 					{
 						type: "text",
 						text: resolvedFile
-							? describeMissingServers(config, resolvedFile)
+							? await describeMissingServers(config, resolvedFile)
 							: "No language server found for this action",
 					},
 				],
@@ -1547,7 +1576,10 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			const isCrossFile = isProjectIndexed || action === "code_actions";
 			const needsProjectIndex = targetFile !== null && isProjectIndexed && isProjectAwareLspServer(serverConfig);
 			const rustWorkspaceWait =
-				needsProjectIndex && isRustAnalyzerServer && targetFile !== null && hasRustWorkspaceAncestor(targetFile);
+				needsProjectIndex &&
+				isRustAnalyzerServer &&
+				targetFile !== null &&
+				(await hasRustWorkspaceAncestor(targetFile));
 
 			let reconciledFromDisk = false;
 			if (targetFile) {

@@ -137,7 +137,8 @@ export function listing<T>(
 
 /** Recent projects, newest activity first. */
 export async function archiveProjects(limit: number, window?: TimeWindow): Promise<ArchiveView<ArchiveProject[]>> {
-	const projects = await listRecentProjects(limit, { window });
+	// Private sessions are not part of the shared archive.
+	const projects = (await listRecentProjects(limit, { window })).filter(project => !project.latest.private);
 	const latest = await sessionsWithRecaps(projects.map(project => project.latest));
 	const records = projects.map((project, index) => ({
 		path: project.cwd,
@@ -158,7 +159,10 @@ export async function archiveProjects(limit: number, window?: TimeWindow): Promi
 export async function archiveSessions(scope: ArchiveScope): Promise<ArchiveView<ArchiveSession[]>> {
 	const sessionDir = scope.cwd ? sessionDirForCwd(scope.cwd) : undefined;
 	const records = await sessionsWithRecaps(
-		await listRecentSessions({ limit: scope.limit, sessionDir, window: scope.window }),
+		// Private sessions are not part of the shared archive.
+		(await listRecentSessions({ limit: scope.limit, sessionDir, window: scope.window })).filter(
+			session => !session.private,
+		),
 	);
 	const label = scopeLabel(scope);
 	const text = listing(records, `No sessions ${label}.`, `Sessions ${label}, newest first:`, session => [
@@ -244,7 +248,8 @@ async function transcriptsCaughtUp(): Promise<boolean> {
 export async function archiveSession(idOrFile: string, limit: number): Promise<ArchiveView<ArchiveSessionDetail>> {
 	const file = await resolveSessionFile(idOrFile);
 	const read = await readSessionInfo(file);
-	if (!read) throw new ToolError(`Not a readable session file: ${shortenPath(file)}`);
+	// A private session reads as absent: its prompts and recaps must not reach a model it did not allow.
+	if (!read || read.private) throw new ToolError(`Not a readable session file: ${shortenPath(file)}`);
 	const [info] = await withExactMessageCounts([read]);
 	const recaps = listSessionRecaps({ sessionIds: [info.id] })
 		.map(toArchiveRecap)

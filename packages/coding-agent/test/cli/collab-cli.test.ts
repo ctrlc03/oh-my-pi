@@ -8,8 +8,11 @@ import {
 	COLLAB_REGISTRY_VERSION,
 	type CollabHostPublication,
 	type CollabHostSnapshot,
+	type CollabIdleRegistrySource,
+	type CollabIdleSnapshot,
 	CollabLinkError,
 	publishCollabHost,
+	publishCollabIdle,
 	resolveCollabHostLink,
 } from "@oh-my-pi/pi-coding-agent/collab/registry";
 import Collab from "@oh-my-pi/pi-coding-agent/commands/collab";
@@ -36,6 +39,7 @@ function host(name: string, fields: Partial<CollabHostSnapshot>): HostFixture {
 			relayConnected: false,
 			inputRequired: false,
 			busy: false,
+			background: null,
 			access: "view",
 			...fields,
 		},
@@ -78,6 +82,29 @@ async function publish(dir: string, fixture: HostFixture): Promise<void> {
 	publications.push(pub);
 }
 
+const IDLE: CollabIdleSnapshot = {
+	instanceId: "idle-delta",
+	pid: process.pid,
+	sessionId: "sess-delta",
+	sessionName: "Delta Session",
+	cwd: "/tmp/work/delta",
+	model: { provider: "test", id: "delta-model" },
+	startedAt: 1_700_000_200_000,
+	busy: false,
+};
+
+async function publishIdle(dir: string, source: Partial<CollabIdleRegistrySource> = {}): Promise<void> {
+	const pub = await publishCollabIdle(
+		{
+			snapshot: () => IDLE,
+			start: async access => ({ generation: 1, access, url: `https://collab.test/#delta-${access}-url` }),
+			...source,
+		},
+		{ dir, instanceId: IDLE.instanceId },
+	);
+	publications.push(pub);
+}
+
 /** Runs `omp collab <argv>` through parsing and the real handlers with the registry in `dir`; returns printed lines. */
 async function runCommand(argv: string[], dir: string): Promise<string[]> {
 	const calls: string[] = [];
@@ -92,11 +119,16 @@ async function runCommand(argv: string[], dir: string): Promise<string[]> {
 	const linkSpy = spyOn(collabCli, "runCollabLinkCommand").mockImplementation(args =>
 		link({ ...args, registry: { dir } }, print),
 	);
+	const start = collabCli.runCollabStartCommand;
+	const startSpy = spyOn(collabCli, "runCollabStartCommand").mockImplementation(args =>
+		start({ ...args, registry: { dir } }, print),
+	);
 	try {
 		await new Collab(argv, CONFIG).run();
 	} finally {
 		listSpy.mockRestore();
 		linkSpy.mockRestore();
+		startSpy.mockRestore();
 	}
 	return calls;
 }
@@ -161,10 +193,81 @@ describe("Collab CLI", () => {
 		const text = plain(await runCommand(["list", "--json"], dir));
 
 		expect(text).toBe(
-			JSON.stringify({ version: COLLAB_REGISTRY_VERSION, hosts: [ALPHA.snapshot, BRAVO.snapshot] }, null, 2),
+			JSON.stringify(
+				{ version: COLLAB_REGISTRY_VERSION, hosts: [ALPHA.snapshot, BRAVO.snapshot], idle: [] },
+				null,
+				2,
+			),
 		);
 		expectNoUrls(text);
 		expect(plain(await runCommand(["-j"], dir))).toBe(text);
+	});
+
+	it("lists idle sessions in their own section, apart from hosts, and under `idle` in JSON", async () => {
+		const dir = await registryWith(ALPHA);
+		await publishIdle(dir);
+		const text = plain(await runCommand(["list"], dir));
+
+		expect(text).toContain("1 active Collab host");
+		expect(text).toContain("1 idle omp session (not shared)");
+		expect(text).toContain("idle-delta  Delta Session (sess-delta)  /tmp/work/delta");
+		expect(text).toContain("omp collab start <instanceId|pid>");
+		// Hosts come first; the idle process is not rendered as a host row.
+		expect(text.indexOf("host-alpha")).toBeLessThan(text.indexOf("1 idle omp session"));
+		expect(text.indexOf("idle-delta")).toBeGreaterThan(text.indexOf("1 idle omp session"));
+		expect(text).not.toContain("gen 1");
+
+		expect(JSON.parse(plain(await runCommand(["list", "--json"], dir)))).toEqual({
+			version: COLLAB_REGISTRY_VERSION,
+			hosts: [ALPHA.snapshot],
+			idle: [IDLE],
+		});
+	});
+
+	it("starts an idle session with control by default or view on request and prints only that link", async () => {
+		const dir = await makeTmpDir();
+		const requested: string[] = [];
+		await publishIdle(dir, {
+			start: async access => {
+				requested.push(access);
+				return { generation: 3, access, url: `https://collab.test/#delta-${access}-url` };
+			},
+		});
+		expect(await runCommand(["start", String(process.pid)], dir)).toEqual(["https://collab.test/#delta-control-url"]);
+		expect(await runCommand(["start", IDLE.instanceId, "--view"], dir)).toEqual([
+			"https://collab.test/#delta-view-url",
+		]);
+		expect(requested).toEqual(["control", "view"]);
+
+		expect(JSON.parse(plain(await runCommand(["start", IDLE.instanceId, "-j"], dir)))).toEqual({
+			version: COLLAB_REGISTRY_VERSION,
+			instanceId: IDLE.instanceId,
+			generation: 3,
+			access: "control",
+			url: "https://collab.test/#delta-control-url",
+		});
+	});
+
+	it("reports why an idle session could not start as a nonzero failure without output", async () => {
+		const dir = await makeTmpDir();
+		await publishIdle(dir, {
+			start: () => Promise.reject(new Error("No relay configured.\nSet collab.relayUrl")),
+		});
+		const errors: string[] = [];
+		spyOn(process.stderr, "write").mockImplementation(chunk => {
+			errors.push(String(chunk));
+			return true;
+		});
+		const previousExitCode = process.exitCode;
+		try {
+			expect(await runCommand(["start", IDLE.instanceId], dir)).toEqual([]);
+			expect(process.exitCode).toBe(1);
+			expect(errors.join("")).toBe(
+				`error: session ${IDLE.instanceId} failed to start hosting: No relay configured. Set collab.relayUrl\n`,
+			);
+		} finally {
+			process.exitCode = previousExitCode ?? 0;
+		}
 	});
 
 	it.each([
@@ -216,16 +319,22 @@ describe("Collab CLI", () => {
 		}
 	});
 
-	it.each<[string[]]>([[["list", "--view"]], [["list", "extra"]], [["link"]], [["link", "a", "b"]]])(
-		"rejects %j through the usage path before invoking the registry",
-		async argv => {
-			const unexpected = new Error("registry must not be invoked for invalid usage");
-			const listSpy = spyOn(registry, "listCollabHosts").mockRejectedValue(unexpected);
-			const linkSpy = spyOn(registry, "resolveCollabHostLink").mockRejectedValue(unexpected);
+	it.each<[string[]]>([
+		[["list", "--view"]],
+		[["list", "extra"]],
+		[["link"]],
+		[["link", "a", "b"]],
+		[["start"]],
+		[["start", "a", "b"]],
+	])("rejects %j through the usage path before invoking the registry", async argv => {
+		const unexpected = new Error("registry must not be invoked for invalid usage");
+		const listSpy = spyOn(registry, "listCollabSessions").mockRejectedValue(unexpected);
+		const linkSpy = spyOn(registry, "resolveCollabHostLink").mockRejectedValue(unexpected);
+		const startSpy = spyOn(registry, "startCollabSession").mockRejectedValue(unexpected);
 
-			await expect(new Collab(argv, CONFIG).run()).rejects.toBeInstanceOf(CliUsageError);
-			expect(listSpy).not.toHaveBeenCalled();
-			expect(linkSpy).not.toHaveBeenCalled();
-		},
-	);
+		await expect(new Collab(argv, CONFIG).run()).rejects.toBeInstanceOf(CliUsageError);
+		expect(listSpy).not.toHaveBeenCalled();
+		expect(linkSpy).not.toHaveBeenCalled();
+		expect(startSpy).not.toHaveBeenCalled();
+	});
 });

@@ -7,6 +7,7 @@ import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { errorMessage, logger, setProjectDir } from "@oh-my-pi/pi-utils";
 import { type CwdRescopeOptions, rescopeSessionToCwd } from "../session/cwd-rescope";
 import { memoryStatsUnavailableMessage, resolveMemoryBackend } from "../memory-backend";
+import { MemoryClearRefusedError } from "../memory-backend/clear-refused";
 import type { InteractiveModeContext } from "../modes/types";
 import { continuesConversation } from "../modes/utils/conversation-position";
 import { feedback } from "../modes/view-model/chrome/status-notice";
@@ -418,7 +419,13 @@ async function handleMemory(command: ParsedSlashCommand, runtime: SlashCommandRu
 		}
 		case "clear":
 		case "reset":
-			await backend.clear(agentDir, cwd, session);
+			try {
+				await backend.clear(agentDir, cwd, session);
+			} catch (error) {
+				if (!(error instanceof MemoryClearRefusedError)) throw error;
+				await runtime.output(error.message);
+				return;
+			}
 			await session.forceHeadFold();
 			await runtime.output("Memory cleared.");
 			return;

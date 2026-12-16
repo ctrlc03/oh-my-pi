@@ -321,6 +321,33 @@ describe("agentLoop with AgentMessage", () => {
 		expect(eventsOf(events, "agent_end")).toHaveLength(1);
 	});
 
+	it("lets a running tool finish when shouldStop turns true, then ends without another provider call", async () => {
+		const executions: string[] = [];
+		let stop = false;
+		const echo = echoTool(executions);
+		const execute = echo.execute.bind(echo);
+		echo.execute = async (...args) => {
+			// The stop condition becomes true while the tool is still running.
+			stop = true;
+			return execute(...args);
+		};
+
+		const { messages, mock } = await runLoop({
+			tools: [echo],
+			responses: [
+				{ content: [call("echo", { value: "one" })] },
+				{ content: [call("echo", { value: "two" })] },
+				DONE,
+			],
+			shouldStop: () => stop,
+		});
+
+		expect(executions).toEqual(["one"]);
+		expect(messages.map(m => m.role)).toEqual(["user", "assistant", "toolResult"]);
+		expect(toolResults(messages)[0]?.isError).toBeFalsy();
+		expect(mock.calls).toHaveLength(1);
+	});
+
 	it("returns detailed telemetry when awaiting detailed() directly", async () => {
 		const mock = createMockModel({ responses: [{ content: ["Hi there!"] }] });
 		const context: AgentContext = { systemPrompt: [""], messages: [], tools: [] };

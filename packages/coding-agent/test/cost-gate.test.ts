@@ -442,6 +442,29 @@ describe("cost gate in a running session", () => {
 		expect(session.costCapRefusal?.spent).toBe(1.2);
 	});
 
+	it("reports its spend and cap through getCostCap, and /budget's setCostCap applies to the next request", async () => {
+		const provider = scriptedProvider(response(1.2));
+		const session = await createSession({});
+		const notices = costNotices(session);
+
+		await prompt(session, "first");
+		expect(session.getCostCap()).toEqual({ spent: 1.2, cap: undefined, level: "off" });
+
+		expect(session.setCostCap(1)).toMatchObject({ spent: 1.2, cap: 1, level: "capped" });
+		expect(notices.at(-1)).toMatchObject({ level: "info", message: "Cost cap set to $1.00." });
+		await prompt(session, "second");
+		expect(provider()).toBe(1);
+
+		// Raising the cap lets the session go on.
+		expect(session.setCostCap(5)).toMatchObject({ cap: 5, level: "ok" });
+		await prompt(session, "third");
+		expect(provider()).toBe(2);
+
+		// `off` removes the runtime override; nothing configures a cap here, so none applies.
+		expect(session.setCostCap(undefined).cap).toBeUndefined();
+		expect(notices.at(-1)).toMatchObject({ message: "Cost cap cleared." });
+	});
+
 	it("sends no title request once the session is at its cap", async () => {
 		const provider = scriptedProvider(response(1.2));
 		const session = await createSession({
@@ -541,6 +564,22 @@ describe("cost gate in a running session", () => {
 					.filter(event => event.type === "notice" && event.source === COST_GATE_NOTICE_SOURCE);
 				expect(notices.map(notice => notice.level)).toEqual(["error"]);
 			}
+		});
+
+		it("exits 3 with the cap message when a tiny --max-cost is spent, the status the companion reads as 'stopped by --max-cost'", async () => {
+			const provider = scriptedProvider(response(0.05, true), response(0.05));
+			const session = await createSession({ "session.maxCost": 0.01 });
+			const output = captureOutput();
+
+			const exitCode = await runPrintMode(session, { mode: "text", initialMessage: "go" });
+
+			expect(PRINT_MODE_COST_CAP_EXIT_CODE).toBe(3);
+			expect(exitCode).toBe(3);
+			// The first response crossed the cap mid-turn; the loop's next request was never sent.
+			expect(provider()).toBe(1);
+			expect(output.stderr.join("")).toContain("Cost cap reached");
+			expect(output.stderr.join("")).toContain("--max-cost");
+			expect(output.stdout.join("")).toBe("");
 		});
 
 		it("exits 0 for a run after the cap was raised, though an earlier run was capped", async () => {

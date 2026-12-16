@@ -1,7 +1,12 @@
 import type { ApiKey } from "../../auth-retry";
 import { ValidationError } from "../../error/validation";
 import type { Api, FetchImpl, Model, Usage } from "../../types";
-import { type AuthGatewayRouteOptions, buildGatewayApiKeyResolver, recordGatewayUsage } from "../dispatch";
+import {
+	type AuthGatewayRouteOptions,
+	buildGatewayApiKeyResolver,
+	gatewayBudgetRefusal,
+	recordGatewayUsage,
+} from "../dispatch";
 import { codedErrorResponse, gatewayResponseHeaders, json, mirrorRequestAbort, resolveClientIdentity } from "../http";
 import { abortedResponse, gatewayFailureResponse, logGatewayRequest, resolveRouteCredential } from "./gateway-request";
 
@@ -39,6 +44,8 @@ export async function handleUnaryGatewayRoute<Parsed extends { modelId: string }
 	const requestId = crypto.randomUUID();
 	const controller = mirrorRequestAbort(req);
 	if (controller.signal.aborted) return abortedResponse();
+	const overBudget = gatewayBudgetRefusal(bootOpts);
+	if (overBudget) return codedErrorResponse(overBudget.status, overBudget.type, overBudget.message);
 
 	let parsed: Parsed;
 	try {
@@ -75,7 +82,7 @@ export async function handleUnaryGatewayRoute<Parsed extends { modelId: string }
 			fetch: bootOpts.fetch,
 			signal: controller.signal,
 		});
-		recordGatewayUsage(bootOpts.storage, model, client, result.usage);
+		recordGatewayUsage(bootOpts, model, client, result.usage);
 		return json(
 			200,
 			route.encode(result, parsed),

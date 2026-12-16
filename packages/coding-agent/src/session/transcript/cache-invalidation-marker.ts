@@ -12,6 +12,19 @@ const MIN_CACHE_FOOTPRINT = 2048;
 export interface CacheInvalidation {
 	/** Prompt tokens the cold turn had to (re)process instead of reading from cache. */
 	reprocessedTokens: number;
+	/** Short label for what broke the prefix (`system prompt changed`), when the host could attribute it. */
+	cause?: string;
+}
+
+/**
+ * Cache hit share of one request as a percentage: `cacheRead` over every prompt
+ * token (`cacheRead + cacheWrite + input`). DeepSeek reports its miss as `input`
+ * with no `cacheWrite`, Anthropic splits it between both; the sum is the
+ * denominator either way. Undefined for a request with no prompt tokens.
+ */
+export function cacheHitPct(usage: Pick<Usage, "input" | "cacheRead" | "cacheWrite">): number | undefined {
+	const total = usage.cacheRead + usage.cacheWrite + usage.input;
+	return total > 0 ? (usage.cacheRead / total) * 100 : undefined;
 }
 
 /**
@@ -70,3 +83,4 @@ export function detectCacheInvalidation(prev: Usage | undefined, current: Usage)
 	if (reprocessedTokens < MIN_CACHE_FOOTPRINT) return undefined;
 	return { reprocessedTokens };
 }
+

@@ -1,6 +1,14 @@
 import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	ToolApprovalDecision,
+} from "@oh-my-pi/pi-agent-core";
 import type { ImageContent, ToolExample } from "@oh-my-pi/pi-ai";
+import { highStakesDecision } from "../high-stakes/gate";
+import { sandboxUncoveredToolDecision } from "../sandbox/run";
 import { formatBackgroundNotice, formatExitCodeNotice, formatTimeoutClampNotice } from "./details/bash";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { earlierCalls, OBSERVED_BY } from "./earlier-calls";
@@ -223,11 +231,20 @@ function resolveStatusEvent(event: EvalStatusEvent): EvalStatusEvent {
 
 export class EvalTool implements AgentTool<typeof evalSchema> {
 	readonly name = "eval";
-	readonly approval = "exec" as const;
+	/** A publishing call in a high-stakes session is refused; the eval kernels run outside the shell sandbox, so a sandboxed session asks first. */
+	readonly approval = (args?: unknown): ToolApprovalDecision => {
+		const code = isRecord(args) && typeof args.code === "string" ? args.code : undefined;
+		const stakes =
+			this.session && code !== undefined
+				? highStakesDecision({ cwd: this.session.cwd, agentDir: this.session.settings.getAgentDir(), script: code })
+				: undefined;
+		return (
+			stakes ?? ((this.session && sandboxUncoveredToolDecision(this.session.settings, "the eval kernel")) || "exec")
+		);
+	};
 	readonly loadMode = "essential";
 	readonly label = "Eval";
 	readonly strict = true;
-
 	readonly formatApprovalDetails = (args: unknown): string[] => {
 		const params = isRecord(args) ? args : {};
 		const language =

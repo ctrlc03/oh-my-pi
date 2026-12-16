@@ -7,6 +7,8 @@ import { VibeSessionRegistry } from "../vibe/runtime";
 import { clearSubmittedText } from "./helpers/draft";
 import { shutdownHandlerTui } from "./builtin-lifecycle";
 import { commandConsumed, usage } from "./helpers/parse";
+import { formatCacheReport } from "../session/cache-report";
+import { formatBudgetStatus, parseBudgetArgs } from "../session/budget";
 import type { SlashCommandSpec } from "./types";
 import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
 import { signal } from "@oh-my-pi/pi-tui";
@@ -166,6 +168,44 @@ export const BUILTIN_CONTROL_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 		handleTui: async (_command, runtime) => {
 			clearSubmittedText(runtime);
 			await runPauseScreen(runtime.ctx);
+		},
+	},
+	{
+		name: "budget",
+		icon: "gauge",
+		description: "Show, set, or clear this session's cost cap (session.maxCost)",
+		inlineHint: "[<usd>|off]",
+		acpInputHint: "[<usd>|off]",
+		allowArgs: true,
+		getTuiAutocompleteDescription: runtime => formatBudgetStatus(runtime.ctx.session.getCostCap()),
+		handle: async (command, runtime) => {
+			const parsed = parseBudgetArgs(command.args);
+			if (parsed.action === "error") return usage(parsed.message, runtime);
+			const status =
+				parsed.action === "set" ? runtime.session.setCostCap(parsed.maxCost) : runtime.session.getCostCap();
+			await runtime.output(formatBudgetStatus(status));
+			return commandConsumed();
+		},
+		// `setCostCap` announces the change as a session notice, which the TUI renders itself.
+		handleTui: (command, runtime) => {
+			clearSubmittedText(runtime);
+			const parsed = parseBudgetArgs(command.args);
+			if (parsed.action === "error") runtime.ctx.showWarning(parsed.message);
+			else if (parsed.action === "set") runtime.ctx.session.setCostCap(parsed.maxCost);
+			else runtime.ctx.showStatus(formatBudgetStatus(runtime.ctx.session.getCostCap()));
+		},
+	},
+	{
+		name: "cache",
+		icon: "stats",
+		description: "Show prompt-cache hit rate and why requests missed the cache",
+		handle: async (_command, runtime) => {
+			await runtime.output(formatCacheReport(runtime.session.requestLedger));
+			return commandConsumed();
+		},
+		handleTui: (_command, runtime) => {
+			clearSubmittedText(runtime);
+			runtime.ctx.showStatus(formatCacheReport(runtime.ctx.session.requestLedger));
 		},
 	},
 	{

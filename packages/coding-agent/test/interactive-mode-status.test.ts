@@ -174,7 +174,15 @@ describe("InteractiveMode.showStatus", () => {
 	});
 
 	test("a collab guest clears its reconnecting notice once the host snapshot is restored", async () => {
-		const { ctx: hostCtx } = createHarness({ session: { emitNotice: () => {} } });
+		// The welcome describes the host's queue, todo phases and effort choices, so the stub session answers for them.
+		const { ctx: hostCtx } = createHarness({
+			session: {
+				emitNotice: () => {},
+				getQueuedMessages: () => ({ steering: [], followUp: [], liveSteered: 0 }),
+				getTodoPhases: () => [],
+				getAvailableEffortSelectors: () => [],
+			},
+		});
 		const { ctx: guestCtx } = createHarness({
 			session: {
 				switchSession: async () => true,

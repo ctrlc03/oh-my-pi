@@ -66,6 +66,7 @@ import {
 	foreignSessionSourceName,
 	persistForeignSession,
 } from "../../session/foreign-session-import";
+import { describeFileRestore, type FileRestoreResult } from "../../session/file-snapshots";
 import type { ForeignSessionInfo, ForeignSessionSource } from "../../session/foreign-session-store";
 import { previewModelCompactionPoint, setModelCompactionPoint } from "../../session/model-compaction-threshold";
 import { isTranscriptEntry, type TranscriptEntry } from "../../session/session-context";
@@ -309,6 +310,9 @@ interface OpenMenu {
 	/** The node holding the menu's keys. */
 	focus?: UiNode;
 }
+
+/** How long an Esc Esc rewind waits to learn which files a restore would change before offering only the conversation rewind. */
+const FILE_PREVIEW_BUDGET_MS = 1_500;
 
 /**
  * Return input to the current editor-slot owner: the composer, or a dialog
@@ -1721,6 +1725,8 @@ export class SelectorController {
 		};
 		let summarizing = false;
 		let removeEscape: (() => void) | undefined;
+		const session = this.ctx.session;
+		let restoredFiles: FileRestoreResult | undefined;
 		try {
 			if (turn || this.ctx.session.isBusyForSnapshot) {
 				if (this.ctx.loopModeEnabled) this.ctx.pauseLoop();
@@ -1795,6 +1801,37 @@ export class SelectorController {
 				}
 			}
 
+			// A user prompt target may also put the files back to how they were before the prompt.
+			if (isUserTarget && !options.silent && options.part === undefined && session.canRestoreFiles) {
+				// Past a short budget (a big repository, a snapshot still running) rewind without offering files.
+				const timedOut = Symbol("preview timed out");
+				const { promise: budget, resolve: expire } = Promise.withResolvers<typeof timedOut>();
+				const timer = setTimeout(() => expire(timedOut), FILE_PREVIEW_BUDGET_MS);
+				const plan = await Promise.race([
+					session.previewFileRestore(entryId).catch(() => undefined),
+					budget,
+				]).finally(() => clearTimeout(timer));
+				if (plan === timedOut)
+					this.ctx.showStatus("Could not check which files changed in time; rewinding the conversation only");
+				if (typeof plan === "object" && plan.revert + plan.remove + plan.recreate > 0) {
+					// The choice needs the editor area, so the picker closes first.
+					done();
+					const restore = "Rewind and restore files";
+					const choice = await this.ctx.showHookSelector(
+						`Restore files too?\n${describeFileRestore(plan)} would go back to how they were before this prompt (undo with /redo-files).`,
+						[restore, "Rewind conversation only", "Cancel"],
+						undefined,
+						{ kind: "user" },
+					);
+					if (choice === undefined || choice === "Cancel") {
+						this.ctx.showStatus("Rewind cancelled");
+						reopen?.();
+						return;
+					}
+					if (choice === restore) restoredFiles = await session.restoreFiles(entryId);
+				}
+			}
+
 			// A cut copy lands on a new entry: the transcript is drawn again, not truncated in place.
 			const treeRewind =
 				turn || options.part !== undefined ? undefined : this.#treeRewindBoundary(entryId, realLeafId);
@@ -1835,11 +1872,13 @@ export class SelectorController {
 				});
 			}
 			if (result.aborted) {
+				if (restoredFiles) await session.redoFileRestore().catch(() => undefined);
 				done();
 				reopen?.();
 				return;
 			}
 			if (result.cancelled) {
+				if (restoredFiles) await session.redoFileRestore().catch(() => undefined);
 				done();
 				return;
 			}
@@ -1877,6 +1916,9 @@ export class SelectorController {
 				if (turn === "retry") composer.submit();
 			}
 			done();
+			if (restoredFiles) {
+				this.ctx.showStatus(`Restored ${describeFileRestore(restoredFiles.plan)} (undo with /redo-files)`);
+			}
 			if (result.askReanswerCommitted) {
 				// Unlike a live `ask`, a re-answer leaves the agent idle: resume it only now, after the
 				// rebuild, so the resumed turn never renders against the stale transcript (issue #6483).
@@ -1885,6 +1927,7 @@ export class SelectorController {
 			}
 			if (turn !== "retry" && !options.silent) this.#warnUnsavedModelPreset();
 		} catch (error) {
+			if (restoredFiles) await session.redoFileRestore().catch(() => undefined);
 			done();
 			this.ctx.showError(error instanceof Error ? error.message : String(error));
 		} finally {

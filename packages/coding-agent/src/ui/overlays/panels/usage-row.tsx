@@ -21,6 +21,8 @@ import { formatCost } from "../../../modes/view-model/overlays/agent-hub-rendere
 import "../../styles/panels/usage-row";
 
 export interface UsageRowProps extends RequestUsage {
+	/** The model-routing tier this request ran on (`routing.mode: auto`). */
+	readonly route?: string;
 	/** The terminal's clock; 24-hour when unset. */
 	readonly hour12?: Reactive<boolean | undefined>;
 	/** The step's caption (`display.stepSummaries`), set once the caption model answers. */
@@ -62,11 +64,14 @@ function stamped<T extends RequestUsage>(props: T): props is T & { timestamp: nu
 }
 
 /** Turn time, tokens and ttft in display order: the native line prefixes `label`, the terminal strip shows `icon`. */
-function sharedMetrics(props: RequestUsage): (UsageMetric & { readonly label?: string })[] {
+function sharedMetrics(
+	props: RequestUsage & { readonly route?: string },
+): (UsageMetric & { readonly label?: string })[] {
 	const { usage, turnElapsedMs, ttftMs, items } = props;
 	const metrics: (UsageMetric & { readonly label?: string })[] = [];
 	if (items.has("request.delta") && turnElapsedMs !== undefined && turnElapsedMs > 0)
 		metrics.push({ value: `Δ ${formatDuration(Math.round(turnElapsedMs))}` });
+	if (props.route) metrics.push({ value: props.route });
 	if (items.has("request.duration") && props.durationMs !== undefined && props.durationMs > 0)
 		metrics.push({ value: `took ${formatDuration(Math.round(props.durationMs))}` });
 	if (items.has("request.input"))
@@ -84,7 +89,7 @@ function sharedMetrics(props: RequestUsage): (UsageMetric & { readonly label?: s
 }
 
 /** The terminal strip's metrics: the request's selected facts in display order. */
-export function usageMetrics(props: RequestUsage): UsageMetric[] {
+export function usageMetrics(props: RequestUsage & { readonly route?: string }): UsageMetric[] {
 	const metrics: UsageMetric[] = stamped(props) ? [{ value: stamp(props.timestamp, false) }] : [];
 	for (const { icon, value } of sharedMetrics(props)) metrics.push(icon ? { icon, value } : { value });
 	const rate = throughput(props);

@@ -1,5 +1,6 @@
 import { resolveExtraCa, withExtraCaInit } from "@oh-my-pi/pi-utils";
 import type * as CoworkFetchModule from "../providers/cowork-fetch";
+import { assertProviderAllowedInPrivateMode } from "../private-mode";
 import { withInferenceUserAgent } from "../providers/inference-headers";
 
 // Lazy loader: keeps cowork-fetch (node:https, internal:http, node:tls, node:zlib)
@@ -50,6 +51,8 @@ export function transportFetch(
 	const proxyFallback = base === lazyCoworkFetch ? "standard" : undefined;
 
 	const fetch: TransportFetch = async (input, init) => {
+		// Last line of defence: every inference HTTP attempt, including retries and warm-ups, passes here.
+		assertProviderAllowedInPrivateMode(model.provider);
 		// A wrapper above the transport (body compression) can still be preparing
 		// when the caller aborts; a fetch that ignores the signal would send anyway.
 		const signal = init?.signal !== undefined ? init.signal : input instanceof Request ? input.signal : undefined;

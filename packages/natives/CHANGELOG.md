@@ -380,6 +380,9 @@
 
 ### Added
 
+- Added `extractSymbols` / `extractSymbolsAsync`: tree-sitter definitions (with signatures, doc comments, parents, and impl/base lists) and typed references (calls, types, constructions, paths, imports, Solidity `emit`, macros) for Rust, TypeScript/TSX/JavaScript, Solidity, Python, and Go.
+- Added `PhononTts` binding for on-device Phonon text-to-speech
+- Added `Shell.adopt(fork)`, which carries the variables, functions, aliases, options and traps a `fork()` set into the shell it was forked from, at the end of that shell's running command; a name both set keeps the value of the command that ended last
 - Added host-provided session commands to `Shell.run` (`commands`) and `shellReservedCommandNames()`
 
 ### Fixed

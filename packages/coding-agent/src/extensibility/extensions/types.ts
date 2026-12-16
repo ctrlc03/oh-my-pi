@@ -78,6 +78,7 @@ import type {
 	UsageProvider,
 	UserMessage,
 } from "@oh-my-pi/pi-ai";
+import type { CollabUiApproval } from "@oh-my-pi/pi-wire";
 import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai/oauth/types";
 import type { KeyEvent } from "@oh-my-pi/pi-tui";
 import type { MouseTracking } from "@oh-my-pi/pi-tui/driver/io";
@@ -299,8 +300,11 @@ export interface ExtensionUIDialogOptions {
 	/**
 	 * Select dialogs: the prompt asks for permission (such as a tool approval) rather than a plain
 	 * answer, so hosts can render it as one. Forwarded on RPC `select` requests as `approval: true`.
+	 * A {@link CollabUiApproval} also mirrors the prompt to collab guests with extra choices (feature `approval-grants`).
 	 */
-	approval?: boolean;
+	approval?: boolean | CollabUiApproval;
+	/** Told who settled a select (including a dismissal) just before it resolves: `remote` is a collab guest. */
+	onAnswer?: (source: "local" | "remote") => void;
 }
 
 /** Raw terminal input listener for extensions. */

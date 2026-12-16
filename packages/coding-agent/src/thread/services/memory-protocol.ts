@@ -36,6 +36,7 @@ import type {
 } from "../../hindsight/client";
 import type { HindsightConfig } from "../../hindsight/config";
 import type { MnemopiBackendConfig } from "../../mnemopi/config";
+import type { RowAuthor } from "../../mnemopi/origin";
 import type {
 	MnemopiBankStats,
 	MnemopiBankTarget,
@@ -115,13 +116,13 @@ export type MnemopiSessionStateProtocol = {
 		[op: MnemopiMemoryEditOperation, id: string, options?: MnemopiMemoryEditOptions],
 		MnemopiMemoryEditResult
 	>;
-	collectScopedRecallResults: RpcMethod<[query: string], RecallResult[]>;
+	collectScopedRecallResults: RpcMethod<[query: string, options?: { externalOnly?: boolean }], RecallResult[]>;
 	formatScopedRecallContext: RpcMethod<
 		[results: readonly RecallResult[], format?: "bullet" | "json"],
 		string | undefined
 	>;
 	rememberScoped: RpcMethod<
-		[memory: MnemopiRememberInput, options?: MnemopiRememberOptions, target?: MnemopiBankTarget],
+		[memory: MnemopiRememberInput, options?: MnemopiRememberOptions, target?: MnemopiBankTarget, author?: RowAuthor],
 		string
 	>;
 	getScopedStats: RpcMethod<[], MnemopiBankStats[]>;

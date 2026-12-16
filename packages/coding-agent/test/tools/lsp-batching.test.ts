@@ -42,8 +42,8 @@ describe("createLspWritethrough batching", () => {
 
 	/** A writethrough over mocked LSP config; `write(name, content, flush?)` joins one batch unless `flush` is undefined. */
 	function batchWriter(servers: Array<[string, ServerConfig]> = [], enableDiagnostics = true) {
-		const loadConfig = vi.spyOn(lspConfig, "loadConfig").mockReturnValue({ servers: {}, idleTimeoutMs: undefined });
-		const getServers = vi.spyOn(lspConfig, "getServersForFile").mockReturnValue(servers);
+		const loadConfig = vi.spyOn(lspConfig, "loadConfig").mockResolvedValue({ servers: {}, idleTimeoutMs: undefined });
+		const getServers = vi.spyOn(lspConfig, "getServersForFile").mockResolvedValue(servers);
 		const writethrough = createLspWritethrough(tempDir.path(), { enableFormat: true, enableDiagnostics });
 		const batchId = `batch-${crypto.randomUUID()}`;
 		const file = (name: string) => path.join(tempDir.path(), name);
@@ -144,8 +144,8 @@ describe.skipIf(process.getuid?.() === 0)("createLspWritethrough batching with a
 	});
 
 	it("flushes a batch whose brokered destination cannot be read back", async () => {
-		vi.spyOn(lspConfig, "loadConfig").mockReturnValue({ servers: {}, idleTimeoutMs: undefined });
-		vi.spyOn(lspConfig, "getServersForFile").mockReturnValue([]);
+		vi.spyOn(lspConfig, "loadConfig").mockResolvedValue({ servers: {}, idleTimeoutMs: undefined });
+		vi.spyOn(lspConfig, "getServersForFile").mockResolvedValue([]);
 		const writethrough = createLspWritethrough(root, { enableFormat: true, enableDiagnostics: true });
 
 		// Denied for writing and for reading at once, which is what a sandbox that
@@ -199,7 +199,7 @@ describe.skipIf(process.platform === "win32")("write tool shebang execute bits u
 		sessionManager = SessionManager.inMemory(tempDir.path());
 		authStorage = await AuthStorage.create(":memory:");
 		linted = [];
-		vi.spyOn(lspConfig, "loadConfig").mockReturnValue({ servers: {}, idleTimeoutMs: undefined });
+		vi.spyOn(lspConfig, "loadConfig").mockResolvedValue({ servers: {}, idleTimeoutMs: undefined });
 	});
 
 	afterEach(async () => {
@@ -237,7 +237,7 @@ describe.skipIf(process.platform === "win32")("write tool shebang execute bits u
 					},
 				}) satisfies LinterClient,
 		};
-		vi.spyOn(lspConfig, "getServersForFile").mockReturnValue([["mode-linter", linter]]);
+		vi.spyOn(lspConfig, "getServersForFile").mockResolvedValue([["mode-linter", linter]]);
 	}
 
 	function createSession(

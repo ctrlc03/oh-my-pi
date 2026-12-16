@@ -25,6 +25,7 @@ import type {
 	ExtensionApprovalGrant,
 	ExtensionApprovalPrompt,
 	ExtensionUIContext,
+	ExtensionUIDialogOptions,
 	ToolApprovalRequestedEvent,
 	ToolApprovalResolvedEvent,
 } from "../extensibility/extensions/types";
@@ -158,7 +159,7 @@ export interface ResolvedApproval {
 	tier: ToolTier;
 	reason?: string;
 	override: boolean;
-	source?: "tool" | "user" | "mode" | "restriction";
+	source?: "tool" | "user" | "mode" | "grant" | "restriction";
 	/**
 	 * `tools.approval` key whose user policy decided the call: the tool's name, or its legacy name
 	 * when a renamed tool inherits that policy. Kept when a restricted folder turns it into a prompt.
@@ -652,6 +653,9 @@ export function denyError(resolved: ResolvedApproval, toolName: string): Error {
 	if (source === "tool") {
 		return new Error(`Tool "${toolName}" is blocked by tool policy.${reason ? `\nReason: ${reason}` : ""}`);
 	}
+	if (source === "grant") {
+		return new Error(`Tool "${toolName}" is blocked by a saved approval rule.${reason ? `\nReason: ${reason}` : ""}`);
+	}
 	return new Error(
 		`Tool "${policyKey ?? toolName}" is blocked by user policy.\n` +
 			`To allow: remove "tools.approval.${policyKey ?? toolName}: deny" from config.`,
@@ -781,8 +785,11 @@ export function formatApprovalPrompt(tool: ApprovalSubject, args: unknown, reaso
 
 const COMPOUND_COMMAND_COMPACT_MAX_SEGMENTS = 6;
 
+/** Compound `Command:` segment rows are indented; the rows after them (a sandbox escalation, its justification) always show. */
 function summarizeCompoundCommandDetails(details: readonly string[]): string {
-	const segments = details.slice(1);
+	const end = details.findIndex((line, index) => index > 0 && !line.startsWith("  "));
+	const segments = details.slice(1, end < 0 ? undefined : end);
+	const trailing = end < 0 ? [] : details.slice(end);
 	if (segments.length <= COMPOUND_COMMAND_COMPACT_MAX_SEGMENTS) {
 		return details.join("\n");
 	}
@@ -801,7 +808,7 @@ function summarizeCompoundCommandDetails(details: readonly string[]): string {
 		const hidden = remaining.length - kept;
 		rows.push(...remaining.slice(0, kept), `  … (${hidden} more ${hidden === 1 ? "segment" : "segments"})`);
 	}
-	return rows.join("\n");
+	return [...rows, ...trailing].join("\n");
 }
 
 /** Characters of a collapsed argument payload the compact prompt keeps before it ends in `…`. */
@@ -960,14 +967,17 @@ export async function buildApprovalPrompt(
 /**
  * Show `prompt` to the user: the host's approval dialog when it has one, else a select with the full
  * prompt (RPC, ACP, extension hosts). `signal` closes the prompt. Anything but an explicit approval
- * the prompt offers is `deny`.
+ * the prompt offers is `deny`. `dialog` reaches the host's dialog (e.g. `onAnswer`, which reports
+ * whether a collab guest answered).
  */
 export async function presentApproval(
 	ui: Pick<ExtensionUIContext, "select" | "approve">,
 	prompt: ExtensionApprovalPrompt,
 	signal?: AbortSignal,
+	dialog?: ExtensionUIDialogOptions,
 ): Promise<ExtensionApprovalAnswer> {
-	const dialogOptions = signal ? { signal } : undefined;
+	const dialogOptions: ExtensionUIDialogOptions | undefined =
+		signal || dialog ? { ...dialog, ...(signal ? { signal } : {}) } : undefined;
 	if (ui.approve) return acceptedApprovalAnswer(prompt, await ui.approve(prompt, dialogOptions)) ?? "deny";
 	return approvalAnswerForChoice(
 		prompt,
@@ -1008,6 +1018,8 @@ export interface ApprovalRequestOptions {
 	answerable: boolean;
 	/** The call's abort signal: aborting rejects the request, closes the dialog and turns later answers away. */
 	signal?: AbortSignal;
+	/** Reaches the host's dialog (e.g. `onAnswer`, which reports whether a collab guest answered). */
+	dialog?: ExtensionUIDialogOptions;
 	/** Redacts a resolution reason (an error message can quote a named secret) before it is reported. */
 	sanitizeText?: (text: string) => string;
 	/** Runs right before the host's dialog opens; not when an extension answered first. */
@@ -1172,7 +1184,7 @@ export class ApprovalBroker {
 			if (!ui) return finish({ answer: "deny", by: "local" });
 			options.onDialog?.();
 			// After an extension's answer or an abort the dialog closes and returns too; that settles nothing.
-			finish({ answer: await presentApproval(ui, prompt, dialog.signal), by: "local" });
+			finish({ answer: await presentApproval(ui, prompt, dialog.signal, options.dialog), by: "local" });
 		})().catch(error => finish(toError(error)));
 		const outcome = await promise;
 		if (signal?.aborted) throw new AbortError(signal);
@@ -1226,18 +1238,22 @@ export async function requestApproval(
 		grants?: boolean;
 		sanitizeText?: (text: string) => string;
 		signal?: AbortSignal;
+		dialog?: ExtensionUIDialogOptions;
 		broker: ({ broker: ApprovalBroker } & Pick<ApprovalRequestOptions, "subject" | "answerable">) | null;
 	},
 ): Promise<ApprovalOutcome> {
-	const { broker, signal, sanitizeText } = options;
+	const { broker, signal, sanitizeText, dialog } = options;
 	if (!broker) {
-		const answer = ui ? await presentApproval(ui, await buildApprovalPrompt(tool, args, options), signal) : "deny";
+		const answer = ui
+			? await presentApproval(ui, await buildApprovalPrompt(tool, args, options), signal, dialog)
+			: "deny";
 		return { answer, by: "local" };
 	}
 	return broker.broker.request(ui, () => buildApprovalPrompt(tool, args, options), {
 		subject: broker.subject,
 		answerable: broker.answerable,
 		...(signal ? { signal } : {}),
+		...(dialog ? { dialog } : {}),
 		...(sanitizeText ? { sanitizeText } : {}),
 	});
 }

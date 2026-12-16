@@ -295,7 +295,35 @@ function loopCondition(condition: NonNullable<NonNullable<StatusFacts["loop"]>["
 	return `${label}: ${command.length > room ? `${command.slice(0, Math.max(0, room - 1))}…` : command}`;
 }
 
+/** The session modes, led by the private badge and the agent profile (when other than the default). */
 function modeSeg(input: SegInput): SegView | null {
+	const { facts } = input;
+	const modes = sessionModeSeg(input);
+	const spans: TspSpan[] = [];
+	const pieces: LookPiece[] = [];
+	if (facts.privateSession) {
+		spans.push(span("Private", "warning"));
+		pieces.push({ t: "Private", s: "warning" });
+	}
+	if (facts.agentProfile) {
+		const accent = lookAccent(input, "accent");
+		if (spans.length > 0) {
+			spans.push(span(" "));
+			pieces.push({ t: " " });
+		}
+		spans.push(span(facts.agentProfile, nativeAccent(input, "accent")));
+		pieces.push({ icon: "agents", s: accent }, { t: facts.agentProfile, s: accent });
+	}
+	if (spans.length === 0) return modes;
+	if (!modes) return view(input, spans, pieces, facts.agentProfile ? "agents" : undefined);
+	return {
+		...modes,
+		spans: [...spans, span(" "), ...modes.spans],
+		look: { ...modes.look, pieces: [...pieces, { t: " " }, ...modes.look.pieces] },
+	};
+}
+
+function sessionModeSeg(input: SegInput): SegView | null {
 	const { facts } = input;
 	const accent = lookAccent(input, "accent");
 	if (facts.plan) {
@@ -849,6 +877,18 @@ export function segmentView(
 			const denominator = cache.cacheRead + cache.cacheWrite + cache.input;
 			if (!denominator) return null;
 			const rate = `${((cache.cacheRead / denominator) * 100).toFixed(2)}%`;
+			return view(
+				input,
+				[span(rate, "statusLineSpend")],
+				[{ icon: "cache" }, { t: rate, s: "statusLineSpend" }],
+				"cache",
+			);
+		}
+		case "cache_last": {
+			// The last request's hit share, not the session's: a prefix lost to a model, prompt or tool change shows at once.
+			const pct = facts.lastCacheHitPct;
+			if (pct === undefined) return null;
+			const rate = `${pct.toFixed(0)}%`;
 			return view(
 				input,
 				[span(rate, "statusLineSpend")],

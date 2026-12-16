@@ -11,6 +11,8 @@ export const ESSENTIAL_BUILTIN_TOOL_NAMES: Record<string, true> = {
 	edit: true,
 	glob: true,
 	find: true,
+	trace: true,
+	flow: true,
 	eval: true,
 	task: true,
 	wait: true,
@@ -18,6 +20,8 @@ export const ESSENTIAL_BUILTIN_TOOL_NAMES: Record<string, true> = {
 	manage_skill: true,
 	context_notes: true,
 	new_context: true,
+	zoom: true,
+	date: true,
 };
 
 /**

@@ -69,6 +69,7 @@ interface AppKeybindings {
 	"app.tree.nextBranch": true;
 	"app.tree.graph": true;
 	"app.plan.toggle": true;
+	"app.profile.cycle": true;
 	"app.history.search": true;
 	"app.links.hint": true;
 	"app.stt.pushToTalk": true;
@@ -357,6 +358,10 @@ export const KEYBINDINGS = {
 	"app.plan.toggle": {
 		defaultKeys: "alt+shift+p",
 		description: "Toggle plan mode",
+	},
+	"app.profile.cycle": {
+		defaultKeys: "alt+shift+o",
+		description: "Cycle agent profile",
 	},
 	"app.history.search": {
 		defaultKeys: "ctrl+r",

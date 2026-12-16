@@ -138,6 +138,8 @@ export interface CascadeOptions {
 	/** Verified-passage probability at or above which a file is a hit and a range is listed; defaults to 0.2. */
 	threshold?: number;
 	onProgress?: (message: string) => void;
+	/** Whether a file (absolute host path or internal URL) may be listed, judged, and read. */
+	visible?: (filePath: string) => boolean;
 }
 
 export interface CascadeResult {
@@ -341,7 +343,7 @@ class Cascade {
 		const native = filesystem.shellFilesystem();
 		const scanMs = singleFile ? undefined : this.#budgetMs(4);
 		const [entries, index] = await Promise.all([
-			listFiles(root, { includeHidden, filesystem: native, signal }),
+			listFiles(root, { includeHidden, filesystem: native, signal, visible: this.#options.visible }),
 			// A named file's lexical rank cannot reject it; scoring needs no index either.
 			singleFile
 				? Promise.resolve(undefined)

@@ -147,6 +147,10 @@ export class BashRunner {
 					},
 					useUserShell: options?.useUserShell,
 					pty: options?.pty,
+					sandbox: {
+						settings: this.#host.settings,
+						additionalDirectories: this.#host.sessionManager.getAdditionalDirectories(),
+					},
 				});
 			} finally {
 				this.#abortControllers.delete(abortController);

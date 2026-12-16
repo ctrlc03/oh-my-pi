@@ -37,7 +37,7 @@ async function collab(hosts: CollabHostSnapshot[] | Error, input = "/collab list
 	const listSpy = vi.spyOn(registry, "listCollabHosts");
 	if (hosts instanceof Error) listSpy.mockRejectedValue(hosts);
 	else listSpy.mockResolvedValue(hosts);
-	const h = tuiSlash({ settings: { get: () => "" } });
+	const h = tuiSlash({ settings: Settings.isolated() });
 	h.ctx.collabController = new CollabController(h.ctx);
 	expect(await h.run(input)).toBe(true);
 	const last = (mock: typeof h.showStatus) => Bun.stripANSI(String(mock.mock.calls.at(-1)?.[0] ?? ""));

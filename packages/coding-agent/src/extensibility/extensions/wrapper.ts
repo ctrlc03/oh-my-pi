@@ -11,6 +11,7 @@ import {
 import type { ComputerSafetyCheck, Static, TSchema, UserContentBlock } from "@oh-my-pi/pi-ai";
 import { prompt, sanitizeText, untilAborted, toError } from "@oh-my-pi/pi-utils";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { cfgCollabGuestsCanSaveApprovals } from "../../collab/settings";
 import { extensionTheme } from "../../ui/extensions/render-output";
 import nativeDelegationTemplate from "../../prompts/tools/native-delegation.md" with { type: "text" };
 import {
@@ -27,6 +28,14 @@ import {
 	truncateForPrompt,
 } from "../../tools/approval";
 import { getApprovalGrants } from "../../tools/approval-cache";
+import {
+	applyApprovalGrants,
+	askToolApproval,
+	deriveGrantRules,
+	TOOL_APPROVAL_ENTRY_TYPE,
+	type ToolApprovalEntryData,
+	type ToolApprovalOutcome,
+} from "../../tools/approval-grants";
 import { withToolApprovalScope } from "../../tools/approval-scope";
 import { defaultLoadModeForToolName } from "../../tools/essential-tools";
 import { withFileMutationSession } from "../../tools/file-write-fallback";
@@ -37,7 +46,7 @@ import { cfgToolInterceptorEnabled, cfgToolInterceptorRules } from "../../tools/
 import { applyToolCallResult, normalizeToolEventInput, resolveToolEventInput } from "../tool-event-input";
 import { applyToolProxy } from "../tool-proxy";
 import type { ExtensionRunner } from "./runner";
-import type { ExtensionAgentIdentity, RegisteredTool, ToolCallEventResult } from "./types";
+import type { ExtensionAgentIdentity, ExtensionUIDialogOptions, RegisteredTool, ToolCallEventResult } from "./types";
 
 /**
  * Second `renderCall` argument that satisfies both the omp and the upstream-pi
@@ -346,6 +355,9 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		const { approvalMode, userPolicies } = resolveApprovalFromContext(
 			context ?? (approvalSettings ? { settings: approvalSettings } : undefined),
 		);
+		const grants = this.runner.approvalGrants;
+		const grantSession = { cwd: this.runner.cwd };
+		const guestsCanSaveApprovals = approvalSettings ? cfgCollabGuestsCanSaveApprovals.get(approvalSettings) : false;
 		// `always-ask-cached` grants for this conversation, shared by the pre-check, the full gate,
 		// and the record after an approval.
 		const approvalGrants =
@@ -358,14 +370,21 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		const prepare = (input: typeof params): typeof params =>
 			secrets ? (secrets.prepareArguments(input as Record<string, unknown>, toolName) as typeof params) : input;
 		const originalPrivateParams = prepare(params);
-		const preResolved = resolveApproval(
+		const preArgs = approvalArgs(originalPrivateParams, context);
+		const preResolved = applyApprovalGrants(
+			originalPrivateParams === params ? grants : undefined,
 			this.tool,
-			approvalArgs(originalPrivateParams, context),
-			approvalMode,
-			userPolicies,
-			originalPrivateParams === params ? approvalGrants : undefined,
-			restrictions,
-			context,
+			preArgs,
+			resolveApproval(
+				this.tool,
+				preArgs,
+				approvalMode,
+				userPolicies,
+				originalPrivateParams === params ? approvalGrants : undefined,
+				restrictions,
+				context,
+			),
+			grantSession,
 		);
 		if (preResolved.policy === "deny") {
 			throw denyError(preResolved, this.tool.name);
@@ -463,20 +482,31 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			Bun.deepEquals(effectiveParams, context.acpApprovedArgs);
 		const resolvedArgs = approvalArgs(privateParams, context);
 		this.tool.bindApprovalTargets?.(resolvedArgs);
-		const resolved = resolveApproval(
+		const resolved = applyApprovalGrants(
+			privateApproval ? undefined : grants,
 			this.tool,
 			resolvedArgs,
-			approvalMode,
-			userPolicies,
-			privateApproval ? undefined : approvalGrants,
-			restrictions,
-			context,
+			resolveApproval(
+				this.tool,
+				resolvedArgs,
+				approvalMode,
+				userPolicies,
+				privateApproval ? undefined : approvalGrants,
+				restrictions,
+				context,
+			),
+			grantSession,
 		);
 		context?.toolCommandTierResolved?.(resolved.tier);
 		if (resolved.policy === "deny") {
 			cancelPreflight();
 			throw denyError(resolved, this.tool.name);
 		}
+		const recordApproval = (data: Omit<ToolApprovalEntryData, "toolCallId" | "tool">): void => {
+			const entry: ToolApprovalEntryData = { toolCallId, tool: this.tool.name, ...data };
+			this.runner.appendSessionEntry?.(TOOL_APPROVAL_ENTRY_TYPE, entry);
+		};
+		if (resolved.source === "grant") recordApproval({ approved: true, by: "grant", choice: "grant" });
 		const pendingSafetyChecks = computerSafetyChecks(context);
 		// Only a prompt `always-ask-cached` itself raised can be remembered by target; provider safety
 		// checks are per-call, so they never offer a grant of any kind.
@@ -561,6 +591,61 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 					? this.runner.acpToolApprovals
 					: undefined;
 			const hasUI = this.runner.hasUI() || acpApprovals !== undefined;
+			// Who answered the dialog: a collab guest reports itself through `onAnswer`.
+			const answered: { source: "local" | "remote" } = { source: "local" };
+			// Saved grants answer only a plain approval-mode prompt, never a rule-raised one, a masked call or an ACP
+			// permission request. `always-ask-cached` owns its prompts (target grants, session answer); saved rules
+			// apply in the other modes.
+			const savedGrantable =
+				grants !== undefined &&
+				!privateApproval &&
+				acpApprovals === undefined &&
+				pendingSafetyChecks.length === 0 &&
+				resolved.policy === "prompt" &&
+				resolved.source === "mode" &&
+				!resolved.override &&
+				!acpBypass;
+			const grantRules =
+				savedGrantable && approvalGrants === undefined
+					? deriveGrantRules(this.tool, resolvedArgs, grantSession.cwd)
+					: [];
+			// What a saved-rule prompt (the dialog below, when the call has a rule to save) decided.
+			let savedOutcome: ToolApprovalOutcome | undefined;
+			const onAnswer = (source: "local" | "remote"): void => {
+				answered.source = source;
+			};
+			const withAnswer = (options?: ExtensionUIDialogOptions): ExtensionUIDialogOptions => ({
+				...options,
+				onAnswer,
+			});
+			/** The dialog `ui` reports who answered it; with a rule to save, "Always allow" / "Deny always" own the prompt. */
+			const attributedUI = (ui: ApprovalUI): ApprovalUI => {
+				const approve = ui.approve?.bind(ui);
+				const notify = ui.notify?.bind(ui);
+				return {
+					select: (title, choices, options) => ui.select(title, choices, withAnswer(options)),
+					...(grantRules.length > 0
+						? {
+								approve: async (prompt, options) => {
+									savedOutcome = await askToolApproval({
+										ui: this.runner.getUIContext(),
+										prompt,
+										tool: this.tool.name,
+										rules: grantRules,
+										store: grants,
+										guestsCanSaveProject: guestsCanSaveApprovals,
+										session: grantSession,
+										signal: options?.signal,
+									});
+									return savedOutcome.approved ? "once" : "deny";
+								},
+							}
+						: approve
+							? { approve: (prompt, options) => approve(prompt, withAnswer(options)) }
+							: {}),
+					...(notify ? { notify } : {}),
+				};
+			};
 			// The broker reports the approval to handlers and the journal and settles it; this applies the answer.
 			// Named secrets never reach the prompt, an extension or the journal: the prompt renders the observable
 			// arguments and is redacted, `approvalCheck.reason` already is, and so is any resolution reason.
@@ -569,7 +654,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			try {
 				const askBroker = (ui: ApprovalUI | undefined, brokerSignal: AbortSignal | undefined) =>
 					this.runner.approvalBroker.request(
-						ui,
+						ui && attributedUI(ui),
 						() =>
 							buildApprovalPrompt(this.tool, privateApproval ? observableArgs : resolvedArgs, {
 								reason: approvalCheck.reason,
@@ -653,7 +738,37 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 				);
 			}
 
-			const { answer, by } = outcome;
+			const { by } = outcome;
+			let { answer } = outcome;
+			// A saved-rule prompt (see `askBroker`) answered by the local user or a guest carries the rule it saved.
+			const savedAnswer = by === "local" ? savedOutcome : undefined;
+			if (
+				!savedAnswer &&
+				typeof answer === "object" &&
+				answer.always &&
+				by === "local" &&
+				answered.source === "remote" &&
+				!guestsCanSaveApprovals
+			) {
+				// Same rule as the saved-grant prompt: a guest's cross-session choice stays in this session.
+				answer = { ...answer, always: false };
+				this.runner
+					.getUIContext()
+					.notify(
+						"A guest's always-approve choice was kept to this session: collab.guestsCanSaveApprovals is off",
+						"warning",
+					);
+			}
+			const approved = answer !== "deny";
+			recordApproval(
+				savedAnswer
+					? { approved: savedAnswer.approved, by: savedAnswer.by, choice: savedAnswer.choice }
+					: {
+							approved,
+							by: by === "extension" ? "extension" : answered.source === "remote" ? "guest" : "tui",
+							choice: answer === "session" ? "session" : approved ? "once" : "deny",
+						},
+			);
 			if (answer === "deny") {
 				cancelPreflight();
 				throw new Error(`Tool call denied by ${by === "extension" ? "extension" : "user"}: ${this.tool.name}`);

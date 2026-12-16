@@ -42,7 +42,7 @@ export const cleanseHelp = {
 
 export const collabHelp = {
 	description:
-		"List active local Collab host metadata without URLs; use collab link <instanceId|pid> to retrieve a control link (--view for view-only)",
+		"List active local Collab hosts and idle omp sessions without URLs; collab link <instanceId|pid> retrieves a control link (--view for view-only); collab start <instanceId|pid> shares an idle session and prints its link",
 } satisfies CommandMetadata;
 
 export const clipHelp = {
@@ -94,6 +94,10 @@ export const sizeBenchHelp = {
 } satisfies CommandMetadata;
 export const gitHelp = {
 	description: "Interactive fullscreen git UI: split diff viewer, staging sidebar, and commit composer",
+} satisfies CommandMetadata;
+
+export const codemapHelp = {
+	description: "Build, inspect, and query the persistent code index (symbols, references, event handlers)",
 } satisfies CommandMetadata;
 
 export const findHelp = {
@@ -233,6 +237,11 @@ export const updateHelp = { description: "Check for and install updates" } satis
 
 export const usageHelp = {
 	description: "Show provider usage limits for every authenticated account",
+} satisfies CommandMetadata;
+
+export const vmHelp = {
+	description:
+		"Create and run per-repository Linux VMs that pair with your devices as their own computers; model calls and GitHub tokens come from this computer, credentials stay here",
 } satisfies CommandMetadata;
 
 export const worktreeHelp = {

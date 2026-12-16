@@ -2,25 +2,45 @@ import { type } from "@oh-my-pi/omptype";
 import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import { pluralize, prompt, untilAborted } from "@oh-my-pi/pi-utils";
 import { formatCurrentTime, formatMemories } from "../hindsight/content";
+import { cfgMnemopiProvenance } from "../mnemopi/settings";
+import { fenceUntrusted, untrustedPreamble } from "../personal/fence";
 import recallDescription from "../prompts/tools/recall.md" with { type: "text" };
 import type { ToolSession } from ".";
 import { cfgMemoryBackend } from "../memory-backend/settings";
 import { hasRecallBackend, logFailure, requireHindsight, requireMnemopi } from "./memory-tool-support";
 
-const memoryRecallSchema = type({
+const memoryRecallSchemaBase = type({
 	query: type("string").describe("natural language search query"),
 });
 
-export type MemoryRecallParams = typeof memoryRecallSchema.infer;
+/** Offered only under `mnemopi.provenance`, where memories from outside content exist and stay out of plain recall. */
+const memoryRecallSchemaWithExternal = type({
+	query: type("string").describe("natural language search query"),
+	"include_external?": type("boolean").describe(
+		"also return memories that came from outside content (web pages, email, events); they arrive fenced as untrusted data",
+	),
+});
 
-export class MemoryRecallTool implements AgentTool<typeof memoryRecallSchema> {
+type MemoryRecallSchema = typeof memoryRecallSchemaBase | typeof memoryRecallSchemaWithExternal;
+
+export type MemoryRecallParams = typeof memoryRecallSchemaWithExternal.infer;
+
+export class MemoryRecallTool implements AgentTool<MemoryRecallSchema> {
 	readonly name = "recall";
 	readonly approval = "read" as const;
 	readonly label = "Recall";
-	get description(): string {
-		return prompt.render(recallDescription);
+	/** Memories from outside content exist only under `mnemopi.provenance`; the tool offers them only there. */
+	get #offersExternal(): boolean {
+		return (
+			cfgMemoryBackend.get(this.session.settings) === "mnemopi" && cfgMnemopiProvenance.get(this.session.settings)
+		);
 	}
-	readonly parameters = memoryRecallSchema;
+	get description(): string {
+		return prompt.render(recallDescription, { externalMemory: this.#offersExternal });
+	}
+	get parameters(): MemoryRecallSchema {
+		return this.#offersExternal ? memoryRecallSchemaWithExternal : memoryRecallSchemaBase;
+	}
 	readonly strict = true;
 	readonly loadMode = "discoverable";
 	readonly summary = "Search memory for relevant prior context";
@@ -34,10 +54,34 @@ export class MemoryRecallTool implements AgentTool<typeof memoryRecallSchema> {
 	async execute(_id: string, params: MemoryRecallParams, signal?: AbortSignal): Promise<AgentToolResult> {
 		return untilAborted(signal, async () => {
 			const found = await this.#recall(params.query);
-			if (!found)
+			const external = params.include_external ? await this.#recallExternal(params.query) : undefined;
+			if (!found && !external) {
 				return { content: [{ type: "text", text: "No relevant memories found." }], details: {}, useless: true };
-			const text = `Found ${found.count} relevant ${pluralize("memory", found.count)} (as of ${formatCurrentTime()} UTC):\n\n${found.formatted}`;
-			return { content: [{ type: "text", text }], details: {} };
+			}
+			const sections: string[] = [];
+			if (found) {
+				sections.push(
+					`Found ${found.count} relevant ${pluralize("memory", found.count)} (as of ${formatCurrentTime()} UTC):\n\n${found.formatted}`,
+				);
+			}
+			if (external) {
+				const fenced = fenceUntrusted("memory from outside content", external.formatted);
+				sections.push(
+					`${external.count} ${pluralize("memory", external.count)} came from outside content, not from the owner or you:\n${untrustedPreamble(fenced.nonce)}\n${fenced.block}`,
+				);
+			}
+			return { content: [{ type: "text", text: sections.join("\n\n") }], details: {} };
+		});
+	}
+
+	/** Memories that came from outside content; `undefined` when none matched. Only the Mnemopi backend holds them. */
+	#recallExternal(query: string): Promise<{ count: number; formatted: string } | undefined> {
+		if (cfgMemoryBackend.get(this.session.settings) !== "mnemopi") return Promise.resolve(undefined);
+		const state = requireMnemopi(this.session);
+		return logFailure("recall", { backend: "mnemopi", bank: state.config.bank }, async () => {
+			const results = await state.recallResultsScoped(query, { externalOnly: true });
+			if (results.length === 0) return undefined;
+			return { count: results.length, formatted: state.formatScopedRecallWithIds(results) };
 		});
 	}
 

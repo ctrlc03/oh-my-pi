@@ -29,6 +29,7 @@ import {
 import { DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS, MAX_WEB_SEARCH_TIMEOUT_SECONDS } from "../web/search/types";
 import { compileModelPatterns } from "../utils/model-patterns";
 import { DEFAULT_USAGE_RESERVE_PCT } from "@oh-my-pi/pi-ai/auth-storage";
+import { isBunTestRuntime } from "@oh-my-pi/pi-utils";
 import { configureAgyConversationSweep } from "@oh-my-pi/pi-ai/providers/antigravity-cli/conversation-store";
 import { configureProviderStoreResponses } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
 import { configureCodexAccessPrograms } from "@oh-my-pi/pi-ai/providers/openai-codex/access-programs";
@@ -261,6 +262,39 @@ effect(cfgProvidersMaxInFlightRequests, limits =>
 // Subprocess entrypoints install explicitly; this covers hosts embedded
 // through the session/settings graph.
 installDaemonProviderSlotBroker();
+
+/**
+ * Validate `providers.preferredAccounts` (provider id → OAuth identity key). An absent or `null` value
+ * is no preference. A malformed value fails settings load rather than reading as no preference: the
+ * collab app writes this setting, and a silently ignored account choice would leave the user's
+ * requests on an account they did not pick.
+ */
+export function validatePreferredAccounts(value: unknown): Record<string, string> {
+	if (value === undefined || value === null) return {};
+	if (!isRecord(value)) {
+		throw new Error(
+			`Invalid providers.preferredAccounts: expected a map of provider id to OAuth identity key, got ${Array.isArray(value) ? "an array" : `a ${typeof value}`}.`,
+		);
+	}
+	const preferred: Record<string, string> = Object.create(null);
+	for (const [provider, identityKey] of Object.entries(value)) {
+		if (identityKey === null) continue;
+		if (typeof identityKey !== "string" || identityKey.length === 0 || identityKey.trim() !== identityKey) {
+			throw new Error(
+				`Invalid providers.preferredAccounts.${provider}: expected an OAuth identity key such as "email:you@example.com|org:<org-id>".`,
+			);
+		}
+		preferred[provider] = identityKey;
+	}
+	return preferred;
+}
+
+export const cfgProvidersPreferredAccounts = register({
+	id: "providers.preferredAccounts",
+	type: "record",
+	default: EMPTY_STRING_RECORD,
+	validate: validatePreferredAccounts,
+});
 
 export const cfgImagesDescribeForTextModels = register({
 	id: "images.describeForTextModels",
@@ -1067,6 +1101,32 @@ export const cfgRetry = combine({
 /** Retry/backoff policy ({@link cfgRetry}). */
 export type RetrySettings = SettingValueOf<typeof cfgRetry>;
 
+function validateNonNegativeNumber(raw: unknown): void {
+	if (raw !== undefined && (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0)) {
+		throw new Error(`Expected a number ≥ 0 (0 = no cap), got ${Bun.inspect(raw)}`);
+	}
+}
+
+/**
+ * Rolling spend limit in USD over the local calendar day (midnight to midnight), counted across every session of
+ * this profile, not one session; `0` = no limit. At the limit the session's cost gate refuses model requests and queued
+ * events stay queued until the window passes (`RollingCostGate`). Active only when `personal.enabled` or a limit is above 0.
+ */
+export const cfgSessionSpendLimitsDayUsd = register({
+	id: "session.spendLimits.dayUsd",
+	type: "number",
+	default: 0,
+	validate: validateNonNegativeNumber,
+});
+
+/** As `session.spendLimits.dayUsd`, over the local calendar month. */
+export const cfgSessionSpendLimitsMonthUsd = register({
+	id: "session.spendLimits.monthUsd",
+	type: "number",
+	default: 0,
+	validate: validateNonNegativeNumber,
+});
+
 export const cfgProvidersAnthropicServerSideFallback = register({
 	id: "providers.anthropic.serverSideFallback",
 	type: "boolean",
@@ -1273,6 +1333,21 @@ export const cfgFeaturesUnexpectedStopDetection = register({
 				description: "Mechanical + small-model classification of text-only stops",
 			},
 		],
+	},
+});
+
+export const cfgRewindSnapshotFiles = register({
+	id: "rewind.snapshotFiles",
+	type: "boolean",
+	// Test runs default off: a session whose cwd is inside the checkout would snapshot the whole
+	// repository into the real agent dir for every prompt. Tests that exercise it opt in.
+	default: !isBunTestRuntime(),
+	ui: {
+		tab: "interaction",
+		group: "Agent",
+		label: "Snapshot Files For Rewind",
+		description:
+			"Snapshot the git working tree before each prompt (in a private store under the agent dir; your repo's index, refs and stash are never touched) so rewinding a prompt can also restore the files it changed",
 	},
 });
 

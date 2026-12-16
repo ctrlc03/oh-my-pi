@@ -47,7 +47,7 @@ function createFocused<V extends object = object, S extends object = object>(
 		ctx: {
 			viewSession,
 			focusedAgentId: "Worker",
-			collabGuest: false,
+			collabGuest: undefined,
 			withLocalSubmission: vi.fn(async <T>(_text: string, run: () => Promise<T>) => run()),
 			...handlers,
 			...ctx,

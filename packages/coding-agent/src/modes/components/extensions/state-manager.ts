@@ -22,6 +22,8 @@ import {
 	isProviderEnabled,
 	loadCapability,
 } from "../../../discovery";
+import { loadClaudeHookExtensions } from "../../../claude-compat/dashboard";
+import { settings } from "../../../config/settings";
 import { createSourceMeta, getExtensionNameFromPath } from "../../../discovery/helpers";
 import { isExtensionFile, listPackageExtensionModules } from "../../../extensibility/extensions/loader";
 import { readDisabledServers, readEnabledServers } from "../../../mcp/config-writer";
@@ -326,6 +328,13 @@ export async function loadAllExtensions(
 		}
 	} catch (error) {
 		logger.warn("Failed to load hooks capability", { error: String(error) });
+	}
+
+	// Claude Code settings.json hooks (only present when `claude.hooks` admits them)
+	try {
+		extensions.push(...(await loadClaudeHookExtensions(cwd ?? process.cwd(), settings, effectiveDisabledIds)));
+	} catch (error) {
+		logger.warn("Failed to load Claude Code hooks", { error: String(error) });
 	}
 
 	// Load context files

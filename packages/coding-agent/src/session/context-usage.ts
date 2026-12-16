@@ -55,6 +55,8 @@ export interface ContextUsageOptions {
 	compaction: CompactionSettings;
 	sourceRevision?: number;
 	snapcompact?: ContextSavingsEstimate;
+	/** Largest individual items, already ranked; shown under the legend. */
+	items?: ContextRankedItem[];
 }
 
 type CategoryId = "systemPrompt" | "systemContext" | "systemTools" | "instructionFiles" | "skills" | "messages";
@@ -63,6 +65,18 @@ interface CategoryInfo {
 	id: CategoryId;
 	label: string;
 	tokens: number;
+}
+
+/** One row of the "what fills the context" ranking shown by `/context`. */
+export interface ContextRankedItem {
+	/** 1-based position in the full ranking (the number `/context prune <n>` takes). */
+	rank: number;
+	label: string;
+	tokens: number;
+	/** Fraction (0–1) of the estimated total context. */
+	share: number;
+	/** Whether `/context prune` can elide it. */
+	prunable: boolean;
 }
 
 export interface ContextBreakdown {
@@ -76,6 +90,7 @@ export interface ContextBreakdown {
 	thresholdTokens?: number;
 	/** Estimated snapcompact wire savings; set when requested and a snapcompact.* setting is enabled. */
 	snapcompact?: ContextSavingsEstimate;
+	items?: ContextRankedItem[];
 }
 
 /** Percent positions (0–100 of the context window) for the auto-compaction boundaries. */
@@ -601,5 +616,6 @@ export function computeContextBreakdown(session: ContextUsageSession, options: C
 		freeTokens,
 		thresholdTokens,
 		snapcompact: options.snapcompact,
+		items: options.items,
 	};
 }

@@ -8,6 +8,7 @@ import {
 	shouldUseProviderNativeCompaction,
 } from "@oh-my-pi/pi-agent-core/compaction";
 import type { Model } from "@oh-my-pi/pi-ai";
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
 import type { CompactionSettings } from "../context-settings";
 import { COMPACTION_LABELS, isCompactionMethod } from "./labels";
@@ -160,6 +161,8 @@ export function resolveMethodSettings(
 ): EngineCompactionSettings {
 	return {
 		...settings,
+		// A custom endpoint receives the whole transcript; a private process never uses one, whichever layer set it.
+		remoteEndpoint: isPrivateModeActive() ? undefined : settings.remoteEndpoint,
 		strategy: METHOD_DEF_BY_ID[method].engineStrategy,
 		remoteEnabled: method === "remote",
 	};

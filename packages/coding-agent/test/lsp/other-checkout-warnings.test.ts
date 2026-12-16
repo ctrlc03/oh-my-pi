@@ -98,7 +98,7 @@ async function execute(params: LspParams, initOptions: FakeLspOptions): Promise<
 }
 
 async function serverState() {
-	const client = await getOrCreateClient(getConfig(cwd).servers[SERVER_NAME]!, cwd);
+	const client = await getOrCreateClient((await getConfig(cwd)).servers[SERVER_NAME]!, cwd);
 	return (await sendRequest(client, "test/state", {})) as {
 		didOpen: Record<string, number>;
 		didClose: string[];
@@ -269,7 +269,7 @@ it.each(["a linked worktree", "a copy borrowing the repository's objects"] as co
 		const output = await references([location(queriedFile, 0, 4)], false);
 		expect(output).toContain(`${FILE}:1:5`);
 		expect(output).not.toContain("cannot load the checkout");
-		const checkoutClient = await getOrCreateClient(getConfig(cwd).servers[SERVER_NAME]!, checkout);
+		const checkoutClient = await getOrCreateClient((await getConfig(cwd)).servers[SERVER_NAME]!, checkout);
 		const state = (await sendRequest(checkoutClient, "test/state", {})) as { didOpen: Record<string, number> };
 		expect(Object.keys(state.didOpen)).toEqual([fileToUri(path.join(checkout, "src", FILE))]);
 		expect(Object.keys((await serverState()).didOpen)).toEqual([]);

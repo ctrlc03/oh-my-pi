@@ -52,6 +52,7 @@ import { routeWriteThroughBridge } from "../tools/acp-bridge";
 import { earlierCalls, type FileTouchingTool, fileWriteOrder } from "../tools/earlier-calls";
 import { approvalTargetKey } from "../tools/approval-targets";
 import { strictestApproval, truncateForPrompt } from "../tools/approval";
+import { assertPathNotDenied, pathArgCandidates, pathRuleApproval } from "../tools/path-rules";
 import {
 	deleteFileWithFallback,
 	hasFileWriteFallback,
@@ -654,7 +655,13 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 		const targets = this.#writtenTargets(args);
 		if (targets.length === 0) return "write";
 		const router = InternalUrlRouter.instance();
-		return strictestApproval(targets.map(target => router.writeTier(target, undefined, this.session)));
+		const base = strictestApproval(targets.map(target => router.writeTier(target, undefined, this.session)));
+		return pathRuleApproval(
+			this.session,
+			"edit",
+			base,
+			targets.flatMap(target => pathArgCandidates(target)),
+		);
 	};
 
 	readonly formatApprovalDetails = (args: unknown): string[] => {
@@ -1271,6 +1278,13 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 			throw new ToolError(`${unfetched} was not fetched for this edit; re-read it and retry the edit.`, {
 				path: request.path,
 			});
+		}
+		// The approval gate judged the spelled paths; this judges the absolute paths the apply step
+		// actually mutates. Targets the harness resolved from internal URLs skip `tools.outsideProject`.
+		const urlTarget = InternalUrlRouter.instance().canHandle(request.displayPath);
+		assertPathNotDenied(this.session, "edit", request.path, { ignoreOutsideProject: urlTarget });
+		if (request.moveTo !== undefined) {
+			assertPathNotDenied(this.session, "edit", request.moveTo, { ignoreOutsideProject: urlTarget });
 		}
 		const journaled = this.session.recordFileChange !== undefined;
 		const before = journaled ? await readSnapshot(request.path) : undefined;

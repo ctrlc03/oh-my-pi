@@ -1,3 +1,4 @@
+import type { PathRule } from "./path-rules";
 import { judgeQuestions } from "@oh-my-pi/pi-ai";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { combine, register } from "../config/registry";
@@ -7,6 +8,7 @@ import { cfgEditMode } from "../edit/settings";
 import { cfgCompactionExperimentalContextManagement } from "../session/context-settings";
 import { cfgEvalJs, cfgEvalPy } from "../eval/settings";
 import { cfgLspEnabled } from "../lsp/settings";
+import { cfgPrWatchEnabled } from "../pr-watch/settings";
 import toolInterceptorQuestionsFile from "../prompts/judge/tool-interceptor.json" with { type: "json" };
 import { cfgTaskMaxRecursionDepth } from "../task/settings";
 
@@ -487,6 +489,43 @@ export const cfgToolsApprovalMode = register({
 	},
 });
 
+// Per-path permission rules for the file tools. Ordered, first match wins; see tools/path-rules.ts.
+export const cfgToolsPathRules = register({
+	id: "tools.pathRules",
+	type: "array",
+	default: [] as PathRule[],
+	ui: {
+		tab: "interaction",
+		group: "Approvals",
+		label: "Path Rules",
+		description:
+			"Ordered path permission rules for read, edit, write, ast_edit, ast_grep, grep, glob, and find. Each item has glob and action (allow, prompt, deny) and optionally tools; the first matching rule wins. Search tools omit denied paths from results.",
+	},
+});
+
+export const cfgToolsOutsideProject = register({
+	id: "tools.outsideProject",
+	type: "enum",
+	values: ["allow", "prompt", "deny"] as const,
+	default: "allow",
+	ui: {
+		tab: "interaction",
+		group: "Approvals",
+		label: "Outside-Project Paths",
+		description:
+			"How file tools treat paths outside the session cwd and repo root. Symlinks are resolved first. A path rule that allows the path exempts it.",
+		options: [
+			{ value: "allow", label: "Allow", description: "No extra restriction (default)." },
+			{
+				value: "prompt",
+				label: "Prompt",
+				description: "Ask before a file tool touches a path outside the project.",
+			},
+			{ value: "deny", label: "Deny", description: "Refuse file tool access outside the project." },
+		],
+	},
+});
+
 // Which keys answer an approval prompt in the interactive TUI.
 //   "default" — Enter takes the highlighted choice, arrows move it; with a draft, Enter
 //               sends it (denying the pending calls).
@@ -866,6 +905,19 @@ export const cfgFindHitThreshold = register({
 		if (typeof raw !== "number" || !(raw > 0 && raw <= 1)) {
 			throw new Error(`Invalid find.hitThreshold: expected a number above 0, up to 1, got ${Bun.inspect(raw)}.`);
 		}
+	},
+});
+
+export const cfgCodemapEnabled = register({
+	id: "codemap.enabled",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "tools",
+		group: "Available Tools",
+		label: "Codemap (trace, flow)",
+		description:
+			"Enable the trace and flow tools: trace answers who defines, calls, handles, publishes, or emits a symbol from a persistent incremental code index with no model calls; flow walks that index across Solidity, Rust, and Noir to trace a multi-step question",
 	},
 });
 
@@ -1559,6 +1611,7 @@ export const cfgBuiltinToolGates = combine({
 	autolearn: cfgAutolearnEnabled,
 	bash: cfgBashEnabled,
 	checkpoint: cfgCheckpointEnabled,
+	codemap: cfgCodemapEnabled,
 	contextManagement: cfgCompactionExperimentalContextManagement,
 	debug: cfgDebugEnabled,
 	editMode: cfgEditMode,
@@ -1569,6 +1622,7 @@ export const cfgBuiltinToolGates = combine({
 	gitlab: cfgGitlabEnabled,
 	glob: cfgGlobEnabled,
 	grep: cfgGrepEnabled,
+	prWatch: cfgPrWatchEnabled,
 	launch: cfgLaunchEnabled,
 	lsp: cfgLspEnabled,
 	security: cfgSecurityEnabled,

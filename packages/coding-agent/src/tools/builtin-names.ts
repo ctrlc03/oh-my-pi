@@ -8,12 +8,16 @@ export const BUILTIN_TOOL_NAMES = [
 	"ast_edit",
 	"ask",
 	"debug",
+	"schedule",
+	"notify_owner",
 	"eval",
 	"github",
 	"gitlab",
 	"glob",
 	"grep",
 	"find",
+	"trace",
+	"flow",
 	"lsp",
 	"checkpoint",
 	"rewind",
@@ -31,6 +35,9 @@ export const BUILTIN_TOOL_NAMES = [
 	"reflect",
 	"learn",
 	"manage_skill",
+	"watch_pr",
+	"zoom",
+	"date",
 ] as const;
 
 export type BuiltinToolName = (typeof BUILTIN_TOOL_NAMES)[number];
@@ -62,7 +69,16 @@ export const BUILTIN_TOOL_HELP: Record<BuiltinToolName, BuiltinToolHelp> = {
 	lsp: { summary: "Language server queries (code intelligence)", defaultState: "on" },
 	ast_edit: { summary: "Rewrite code with AST patterns", defaultState: "on" },
 	debug: { summary: "Debug a running process over DAP", defaultState: "on" },
+	watch_pr: {
+		summary: "Watch a pull request and wake the session when its checks fail or someone reviews",
+		defaultState: "on",
+	},
 	ast_grep: { summary: "Search code with AST patterns", defaultState: "off" },
+	trace: {
+		summary: "Who defines, calls, handles, publishes, or emits a symbol, from a persistent code index",
+		defaultState: "off",
+	},
+	flow: { summary: "Trace a multi-step flow across Solidity, Rust, and Noir from a question", defaultState: "off" },
 	github: { summary: "Query and act on GitHub repositories, issues, and PRs", defaultState: "off" },
 	gitlab: { summary: "Query and act on GitLab projects, issues, MRs, and CI pipelines", defaultState: "off" },
 	checkpoint: { summary: "Mark a conversation checkpoint before exploratory work", defaultState: "off" },
@@ -76,6 +92,16 @@ export const BUILTIN_TOOL_HELP: Record<BuiltinToolName, BuiltinToolHelp> = {
 	learn: { summary: "Capture reusable lessons in long-term memory", defaultState: "off" },
 	manage_skill: { summary: "Create, update, or delete managed skills", defaultState: "off" },
 	security_scan: { summary: "Run security scans", defaultState: "off" },
+	schedule: {
+		summary: "Schedule prompts on a cron, interval, or once, via the collab companion",
+		defaultState: "off",
+	},
+	notify_owner: {
+		summary: "Tell the owner something, ask a question, or propose an About-you change",
+		defaultState: "off",
+	},
+	zoom: { summary: "Open a line of the chat view, or read a message whole", defaultState: "off" },
+	date: { summary: "The date and time of a message", defaultState: "off" },
 };
 
 export const HIDDEN_TOOL_NAMES = ["yield", "goal", "think", "video_read"] as const;

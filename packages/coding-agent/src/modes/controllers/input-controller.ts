@@ -34,6 +34,7 @@ import { resolveModelRoleValue } from "../../config/model-resolver";
 import { formatModelRoleAlias, roleCandidatePool } from "../../config/model-roles";
 import { cfgCycleOrder } from "../../config/model-settings";
 import { isSettingsInitialized, settings } from "../../config/settings";
+import { describeSwitch } from "../../profiles/command";
 import { parseFileSlashInvocation, renderFileSlashCommand } from "../../extensibility/slash-commands";
 import { InternalUrlRouter, resolveLocalRoot } from "../../internal-urls";
 import { agentMesh } from "../../irc/mesh";
@@ -852,6 +853,7 @@ export class InputController {
 		const km = this.ctx.keybindings;
 		const actions: [Keybinding, () => void][] = [
 			["app.plan.toggle", () => void this.ctx.handlePlanModeCommand()],
+			["app.profile.cycle", () => void this.cycleProfile()],
 			["app.session.new", () => void this.ctx.handleNewCommand()],
 			["app.session.tree", () => void this.ctx.showTreeSelector()],
 			["app.session.fork", () => void this.ctx.showUserMessageSelector()],
@@ -2541,6 +2543,18 @@ export class InputController {
 				this.ctx.updatePendingMessagesDisplay();
 			}
 		}
+	}
+
+	/** Switches to the next agent profile (the `app.profile.cycle` key). */
+	async cycleProfile(): Promise<void> {
+		if (this.ctx.collabGuest) {
+			this.ctx.showStatus("Profiles are host-only during a collab session");
+			return;
+		}
+		const profiles = this.ctx.session.profiles;
+		const result = await profiles.switch(profiles.nextName());
+		if (result.ok) this.ctx.showStatus(describeSwitch(result));
+		else this.ctx.showWarning(describeSwitch(result));
 	}
 
 	async handleRetry(): Promise<void> {

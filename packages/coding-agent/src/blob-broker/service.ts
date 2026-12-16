@@ -8,6 +8,7 @@
  * Every failure at any layer degrades to inline base64.
  */
 
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import * as path from "node:path";
 import { type Context, type ImageContent, type Model, messageImageBlocks } from "@oh-my-pi/pi-ai/types";
 import { errorMessage, getBlobsDir, logger } from "@oh-my-pi/pi-utils";
@@ -1051,7 +1052,8 @@ export function createImageUrlServiceFromSettings(
 	projectDir: string,
 	resolveCredential: ProviderFileCredentialResolver,
 ): ImageUrlService | undefined {
-	if (!cfgImagesUrlsEnabled.get(settings)) return undefined;
+	// Publishing images (public hosts, tunnels, provider file APIs) is egress a private session never makes.
+	if (isPrivateModeActive() || !cfgImagesUrlsEnabled.get(settings)) return undefined;
 	const configs = resolveBlobBrokerConfigs(settings, projectDir);
 	let providerFilePosition: number | undefined;
 	let urlPosition = 0;

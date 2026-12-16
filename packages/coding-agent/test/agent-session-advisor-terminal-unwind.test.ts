@@ -8,6 +8,9 @@ import { convertToLlm, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/se
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { createTestRegistry, disposeTestSessions, onDispose, sonnet } from "./helpers/t-agent-session-7";
 
+/** Opening words of `prompts/advisor/boundary-answer.md`: a review that continues the run asks for the whole answer again. */
+const RESTATE_ANSWER = "Your last answer is already in front of the user";
+
 afterEach(disposeTestSessions);
 
 /** A provider call that parks until `release()`, then answers `response`; `reached` resolves once it parks. */
@@ -149,9 +152,12 @@ it.each(cases)("routes late %s advice (%j), then live %p advice, stop %p", async
 	// Live continuation advice rides in exactly the request after the one it arrived during.
 	const markerCounts = contexts().map(context => context.split(marker).length - 1);
 	expect(markerCounts).toEqual(live && !stop ? [0, 0, 0, 1] : Array(terminalCalls).fill(0));
+	// The continuation is told to restate its answer whole; a preserved card carries no such instruction.
+	if (live) expect(contexts()[2]).toContain(RESTATE_ANSWER);
 	if (!live) {
 		const cards = agent.state.messages.filter(m => m.role === "custom" && m.customType === "advisor");
 		expect(cards.map(card => JSON.stringify(card))).toEqual([expect.stringContaining("LATE")]);
+		expect(JSON.stringify(cards[0])).not.toContain(RESTATE_ANSWER);
 	}
 
 	// A new user run also consumes live advice at its next provider request.

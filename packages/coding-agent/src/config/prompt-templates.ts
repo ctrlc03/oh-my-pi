@@ -8,6 +8,7 @@ import {
 	parseFrontmatter,
 	prompt,
 } from "@oh-my-pi/pi-utils";
+import type { CommandShellExpansion } from "./command-shell";
 import { jtdToTypeScript } from "../tools/jtd-to-typescript";
 import { parseCommandArgs, substituteArgs } from "../utils/command-args";
 
@@ -70,7 +71,13 @@ function appendInlineArgsFallback(rendered: string, argsText: string, usesInline
  *
  * @throws {prompt.TemplateError} on a malformed template.
  */
-export function renderArgTemplate(content: string, args: string[], name: string): string {
+export function renderArgTemplate(
+	content: string,
+	args: string[],
+	name: string,
+	/** The template as written, when `content` has had `!`cmd`` snippets (which may use the arguments) captured out of it. */
+	authored: string = content,
+): string {
 	const argsText = args.join(" ");
 	const rendered = prompt.render(
 		content,
@@ -90,7 +97,7 @@ export function renderArgTemplate(content: string, args: string[], name: string)
 			},
 		},
 	);
-	return appendInlineArgsFallback(rendered, argsText, templateUsesInlineArgPlaceholders(content));
+	return appendInlineArgsFallback(rendered, argsText, templateUsesInlineArgPlaceholders(authored));
 }
 
 /** A template's description: `frontmatterDescription`, else its first non-empty body line clipped to 60 chars; shared with slash commands. */
@@ -202,8 +209,11 @@ export async function loadPromptTemplates(options: LoadPromptTemplatesOptions = 
 /**
  * Expand a prompt template if it matches a template name.
  * Returns the expanded content or the original text if not a template.
+ *
+ * With `shell`, `!`cmd`` snippets are captured as placeholders for the caller to resolve
+ * (see {@link CommandShellExpansion}); without it they stay as written.
  */
-export function expandPromptTemplate(text: string, templates: PromptTemplate[]): string {
+export function expandPromptTemplate(text: string, templates: PromptTemplate[], shell?: CommandShellExpansion): string {
 	if (!text.startsWith("/")) return text;
 
 	const spaceIndex = text.indexOf(" ");
@@ -211,5 +221,9 @@ export function expandPromptTemplate(text: string, templates: PromptTemplate[]):
 	const argsString = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1);
 
 	const template = templates.find(t => t.name === templateName);
-	return template ? renderArgTemplate(template.content, parseCommandArgs(argsString), `/${template.name}`) : text;
+	if (!template) return text;
+	const args = parseCommandArgs(argsString);
+	const origin = template.source.startsWith("(project") ? "project" : "user";
+	const content = shell?.capture(template.content, args, origin, templateName) ?? template.content;
+	return renderArgTemplate(content, args, `/${template.name}`, template.content);
 }

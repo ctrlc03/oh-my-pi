@@ -6,7 +6,11 @@ import type { Context } from "@oh-my-pi/pi-ai";
 import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
 import { streamSimple } from "@oh-my-pi/pi-ai/stream";
 import { RawSseDebugBuffer } from "@oh-my-pi/pi-coding-agent/debug/raw-sse-buffer";
-import { formatRefusalReport, PROVIDER_REFUSAL_CUSTOM_TYPE } from "@oh-my-pi/pi-coding-agent/session/provider-refusal";
+import {
+	formatRefusalReport,
+	PROVIDER_REFUSAL_CUSTOM_TYPE,
+	PROVIDER_REFUSAL_NOTICE_TYPE,
+} from "@oh-my-pi/pi-coding-agent/session/provider-refusal";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { assistantMessage, sonnet, useSessionHarness, ZERO_USAGE } from "./helpers/agent-session-9";
 
@@ -41,11 +45,18 @@ async function run(responses: readonly MockResponse[]) {
 	});
 	await session.prompt("Implement entr");
 	await session.waitForIdle();
-	return { contexts, records: refusalRecords(session), last: agent.state.messages.at(-1) };
+	const notices = session.sessionManager
+		.getEntries()
+		.flatMap(entry =>
+			entry.type === "custom_message" && entry.customType === PROVIDER_REFUSAL_NOTICE_TYPE ? [entry] : [],
+		);
+	return { contexts, records: refusalRecords(session), last: agent.state.messages.at(-1), notices };
 }
 
 it("resamples a mid-stream reasoning_extraction refusal on the same model without replaying it, and records it", async () => {
-	const { contexts, records, last } = await run([refusal(REFUSED_THINKING), DONE]);
+	const { contexts, records, last, notices } = await run([refusal(REFUSED_THINKING), DONE]);
+	// The resample answered, so the transcript does not say the turn was refused.
+	expect(notices).toHaveLength(0);
 
 	expect(contexts).toHaveLength(2);
 	expect(JSON.stringify(contexts[1]?.messages)).not.toContain(REFUSED_THINKING);
@@ -66,17 +77,28 @@ it.each([
 		responses: [refusal(REFUSED_THINKING), refusal(REFUSED_THINKING)],
 		requests: 2,
 		recorded: 2,
+		notices: 1,
 	},
 	{
 		label: "does not resample a refusal of the request itself",
 		responses: [refusal(), DONE],
 		requests: 1,
 		recorded: 1,
+		notices: 1,
 	},
-])("$label", async ({ responses, requests, recorded }) => {
-	const { contexts, records } = await run(responses);
+])("$label", async ({ responses, requests, recorded, notices: noticeCount }) => {
+	const { contexts, records, notices } = await run(responses);
 	expect(contexts).toHaveLength(requests);
 	expect(records).toHaveLength(recorded);
+	// A refusal that ends the turn is said so in the transcript, outside the model's context.
+	expect(notices).toHaveLength(noticeCount);
+	if (noticeCount > 0) {
+		expect(notices[0]).toMatchObject({
+			display: true,
+			excludeFromContext: true,
+			details: { category: "reasoning_extraction", explanation: "Blocked." },
+		});
+	}
 });
 
 const REFUSAL_REQUEST_ID = "req_test_refusal";

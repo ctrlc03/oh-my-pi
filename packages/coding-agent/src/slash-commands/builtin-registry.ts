@@ -12,6 +12,7 @@ import {
 	buildCompactInlineHint,
 	buildDirectoryArgumentCompletions,
 	buildEffortArgumentCompletions,
+	buildProfileArgumentCompletions,
 	buildEffortInlineHint,
 	buildLocalFileArgumentCompletions,
 	buildMcpArgumentCompletions,
@@ -24,7 +25,11 @@ import { BUILTIN_CONTROL_SLASH_COMMANDS } from "./builtin-control";
 import { BUILTIN_LIFECYCLE_SLASH_COMMANDS } from "./builtin-lifecycle";
 import { BUILTIN_MARKETPLACE_SLASH_COMMANDS, reloadTuiPluginState } from "./builtin-marketplace";
 import { BUILTIN_MODE_SLASH_COMMANDS } from "./builtin-modes";
+import { BUILTIN_REVIEW_SLASH_COMMANDS } from "./builtin-review";
 import { BUILTIN_SESSION_SLASH_COMMANDS } from "./builtin-session";
+import { BUILTIN_ROUTING_SLASH_COMMANDS } from "./builtin-routing";
+import { BUILTIN_SANDBOX_SLASH_COMMANDS } from "./builtin-sandbox";
+import { BUILTIN_PR_WATCH_SLASH_COMMANDS } from "./builtin-pr-watch";
 import { BUILTIN_SKILLS_SLASH_COMMANDS } from "./builtin-skills";
 import { parseSlashCommand } from "./helpers/parse";
 import { isSubagentCommand } from "./subagent-commands";
@@ -58,6 +63,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 	...BUILTIN_MARKETPLACE_SLASH_COMMANDS,
 	...BUILTIN_SKILLS_SLASH_COMMANDS,
 	...BUILTIN_CONTROL_SLASH_COMMANDS,
+	...BUILTIN_REVIEW_SLASH_COMMANDS,
+	...BUILTIN_ROUTING_SLASH_COMMANDS,
+	...BUILTIN_PR_WATCH_SLASH_COMMANDS,
+	...BUILTIN_SANDBOX_SLASH_COMMANDS,
 ];
 
 const BUILTIN_SLASH_COMMAND_LOOKUP = new Map<string, SlashCommandSpec>();
@@ -119,9 +128,11 @@ function materializeTuiBuiltinSlashCommand(
 				? buildDirectoryArgumentCompletions()
 				: runtime && cmd.name === "local"
 					? buildLocalFileArgumentCompletions(runtime)
-					: runtime && cmd.modelArgument
-						? buildModelRoleCompletions(runtime)
-						: undefined;
+					: runtime && cmd.name === "profile"
+						? buildProfileArgumentCompletions(runtime)
+						: runtime && cmd.modelArgument
+							? buildModelRoleCompletions(runtime)
+							: undefined;
 		if (complete) materialized.getArgumentCompletions = complete;
 		if (inlineHint) materialized.getInlineHint = buildStaticInlineHint(inlineHint);
 	}

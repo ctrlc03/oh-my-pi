@@ -600,6 +600,8 @@ export interface BuildSystemPromptOptions {
 	toolCommandDocs?: string;
 	/** Whether Auto-QA grievance reporting is enabled; renders the `report_issue` note. */
 	autoQaEnabled?: boolean;
+	/** Active shell-sandbox policy for the model (`sandboxPromptNote`); renders the `<sandbox>` section. */
+	sandboxNote?: string;
 	/** ovnfs command when its binary is found (`ovnfsCommand`); renders the separate-checkout guidance. */
 	ovnfs?: string;
 	/**
@@ -740,6 +742,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		mountedCommands = [],
 		toolCommandDocs = "",
 		autoQaEnabled = false,
+		sandboxNote,
 		ovnfs,
 		subagent = false,
 		activeRepoContext: providedActiveRepoContext,
@@ -1138,6 +1141,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		hasDynamicToolCommands: mountedCommands.some(mounted => mounted.dynamic === true),
 		toolCommandDocs,
 		autoQaEnabled,
+		sandboxNote: sandboxNote ?? "",
 		// The guidance pastes it into shell commands: always single-quoted, so no path character splits or expands it.
 		ovnfs: ovnfs && quotePosixArgument(ovnfs),
 		subagent,

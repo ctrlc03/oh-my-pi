@@ -16,7 +16,13 @@ import {
 	stripRetentionProtocolMarkers,
 	truncateRecallQuery,
 } from "../hindsight/content";
-import { countUserTurns, extractMessages } from "../hindsight/transcript";
+import {
+	countTurnStarts,
+	countUserTurns,
+	extractMessages,
+	extractTurnMessages,
+	type TurnMessage,
+} from "../hindsight/transcript";
 import { type ChainJudge, hasNativeJudge, journalJudgmentUsage, resolveJudge, sharedJudgmentCache } from "../judgment";
 import {
 	findPersistedRecall,
@@ -32,9 +38,11 @@ import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import type { AgentSessionHandle } from "../session/agent-session-handle";
 import memoryRecallChangesPrompt from "../prompts/system/memory-recall-changes.md" with { type: "text" };
 import mnemopiInstructions from "../prompts/system/mnemopi-instructions.md" with { type: "text" };
+import memoryTurnRecallPrompt from "../prompts/memories/turn-recall.md" with { type: "text" };
 import { MnemopiBank } from "./bank";
 import { type MnemopiBackendConfig, type MnemopiScoping, truncateApproxTokens } from "./config";
 import { requireMnemopi, requireMnemopiCore } from "./module";
+import { agentWriteAuthor, currentTurnOrigin, type RowAuthor, rowAuthor } from "./origin";
 import { filterRelevantMemories } from "./relevance";
 import { cfgMnemopiAutoRetain, cfgMnemopiInjectionTokenLimit, cfgMnemopiRecallRelevance } from "./settings";
 import type { MnemopiRetentionCursorRow, MnemopiStoredMemoryRow } from "./store-protocol";
@@ -107,9 +115,16 @@ export interface MnemopiMemoryEditOptions {
 }
 
 export interface MnemopiMemoryEditResult {
-	status: "updated" | "deleted" | "invalidated" | "not_found" | "not_editable";
+	status: "updated" | "deleted" | "invalidated" | "not_found" | "not_editable" | "protected";
 	bank?: string;
 	store?: MnemopiMemoryStore;
+	/**
+	 * Why a `protected` edit was refused: the owner pinned the row (`pinned`) or retracted it (`retracted`), or,
+	 * under `mnemopi.provenance`, the row is not one the agent wrote (`origin`: only the agent's own rows can be rewritten).
+	 */
+	reason?: "pinned" | "retracted" | "origin";
+	/** `forget` under `mnemopi.retention: permanent` invalidated the row instead of deleting it. */
+	kept?: boolean;
 }
 
 /** Which mnemopi table a resolved memory id lives in. `fact` rows are
@@ -171,10 +186,7 @@ function deriveRetainedTurnCursor(rows: readonly MnemopiRetentionCursorRow[], se
 	return cursor;
 }
 
-function sliceUnretainedMessages(
-	messages: MnemopiRetentionMessage[],
-	lastRetainedTurn: number,
-): MnemopiRetentionMessage[] {
+function sliceUnretainedMessages<T extends MnemopiRetentionMessage>(messages: T[], lastRetainedTurn: number): T[] {
 	if (lastRetainedTurn <= 0) return messages;
 	let userTurns = 0;
 	for (let index = 0; index < messages.length; index++) {
@@ -236,13 +248,14 @@ export interface MnemopiSessionStateApi {
 		id: string,
 		options?: MnemopiMemoryEditOptions,
 	): Promise<MnemopiMemoryEditResult>;
-	collectScopedRecallResults(query: string): Promise<RecallResult[]>;
-	recallResultsScoped(query: string): Promise<RecallResult[]>;
+	collectScopedRecallResults(query: string, options?: { externalOnly?: boolean }): Promise<RecallResult[]>;
+	recallResultsScoped(query: string, options?: { externalOnly?: boolean }): Promise<RecallResult[]>;
 	formatScopedRecallContext(results: readonly RecallResult[], format?: "bullet" | "json"): Promise<string | undefined>;
 	rememberScoped(
 		memory: MnemopiRememberInput,
 		options?: MnemopiRememberOptions,
 		target?: MnemopiBankTarget,
+		author?: RowAuthor,
 	): Promise<string>;
 	getScopedStats(): Promise<MnemopiBankStats[]>;
 	consolidate(options?: MnemopiConsolidateOptions): Promise<void>;
@@ -279,6 +292,9 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 	/** Load of the retained-turn cursor from the retain bank; cleared when the conversation changes. */
 	#retentionCursor: Promise<void> | undefined;
 	#recallGeneration = 0;
+	#consolidateTimer: NodeJS.Timeout | undefined;
+	#consolidating = false;
+	#closed = false;
 	readonly #automaticRecallJudge?: Pick<ChainJudge, "withCandidate">;
 	readonly #automaticRecallTimeoutMs: number;
 
@@ -459,7 +475,13 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 				ineligible ??= { status: "not_editable", ...resultContext };
 				continue;
 			}
-			if ((op === "update" || op === "forget") && store !== "working") {
+			const protection = editProtection(row, op, this.config.provenance === true);
+			if (protection) {
+				return { status: "protected", reason: protection, ...resultContext };
+			}
+			// Under permanent retention nothing is deleted: `forget` retires the row, which stays findable by id.
+			const keepRow = op === "forget" && this.config.retention === "permanent";
+			if ((op === "update" || (op === "forget" && !keepRow)) && store !== "working") {
 				ineligible ??= { status: "not_found", ...resultContext };
 				continue;
 			}
@@ -473,13 +495,13 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 				ineligible ??= { status: "not_found", ...resultContext };
 				continue;
 			}
-			if (op === "forget") {
+			if (op === "forget" && !keepRow) {
 				if (await target.memory.forget(id)) return { status: "deleted", ...resultContext };
 				ineligible ??= { status: "not_found", ...resultContext };
 				continue;
 			}
-			if (await target.memory.invalidate(id, options.replacementId ?? null)) {
-				return { status: "invalidated", ...resultContext };
+			if (await target.memory.invalidate(id, op === "invalidate" ? (options.replacementId ?? null) : null)) {
+				return { status: "invalidated", ...(keepRow ? { kept: true } : {}), ...resultContext };
 			}
 			ineligible ??= { status: "not_found", ...resultContext };
 		}
@@ -501,8 +523,14 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		});
 	}
 
-	collectScopedRecallResults(query: string): Promise<RecallResult[]> {
-		return this.#collectRecall(query);
+	/**
+	 * Recall across the scoped banks. Under `mnemopi.provenance` rows an outside source wrote (`external`) stay
+	 * out, with the facts derived from them; `externalOnly` returns exactly those rows (facts left out) so a
+	 * caller can show them fenced as untrusted data. Without provenance every row is trusted alike and
+	 * `externalOnly` finds nothing.
+	 */
+	collectScopedRecallResults(query: string, options: { externalOnly?: boolean } = {}): Promise<RecallResult[]> {
+		return this.#collectRecall(query, options);
 	}
 
 	/**
@@ -510,9 +538,18 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 	 * recall rank by keyword alone instead of waiting for the query embedding (a parent on
 	 * another thread recalls without the deadline).
 	 */
-	async #collectRecall(query: string, embedDeadline?: AbortSignal): Promise<RecallResult[]> {
+	async #collectRecall(
+		query: string,
+		options: { externalOnly?: boolean } = {},
+		embedDeadline?: AbortSignal,
+	): Promise<RecallResult[]> {
 		const parent = this.#remoteParent();
-		if (parent) return await parent.collectScopedRecallResults(query);
+		if (parent) return await parent.collectScopedRecallResults(query, options);
+		const provenance = this.config.provenance === true;
+		if (options.externalOnly && !provenance) return [];
+		const originOptions = options.externalOnly
+			? { includeFacts: false, authorType: "external" }
+			: { includeFacts: true, ...(provenance ? { excludeAuthorTypes: ["external"] } : {}) };
 		const scoped = this.#local();
 		const merged: RecallResult[] = [];
 		const byId = new Map<string, number>();
@@ -530,7 +567,7 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 						? await embedQueryUntil(target.memory, recallQuery, embedDeadline)
 						: undefined;
 					const results = await target.memory.recallEnhanced(recallQuery, this.config.recallLimit, {
-						includeFacts: true,
+						...originOptions,
 						channelId: target.bank,
 						queryEmbedding,
 					});
@@ -566,8 +603,8 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		});
 	}
 
-	recallResultsScoped(query: string): Promise<RecallResult[]> {
-		return this.collectScopedRecallResults(query);
+	recallResultsScoped(query: string, options: { externalOnly?: boolean } = {}): Promise<RecallResult[]> {
+		return this.collectScopedRecallResults(query, options);
 	}
 
 	async formatScopedRecallContext(
@@ -588,9 +625,10 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 	async rememberInScope(
 		memory: MnemopiRememberInput,
 		options: MnemopiRememberOptions = {},
+		author?: RowAuthor,
 	): Promise<string | undefined> {
 		try {
-			return await this.rememberScoped(memory, options);
+			return await this.rememberScoped(memory, options, undefined, author);
 		} catch (error) {
 			logger.warn("Mnemopi: retain failed", {
 				bank: this.#scoped?.retain.bank ?? this.aliasOf?.getScopedRetainTarget().bank,
@@ -603,17 +641,28 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 	/**
 	 * Explicit write: throws the storage error, so the caller can report why nothing was stored.
 	 * `target` defaults to the retain bank; pass {@link getGlobalRetainTarget} for a global write.
+	 * Under `mnemopi.provenance` the row carries `author`, by default the agent's own in an owner turn and the
+	 * outside source's in a turn an outside event started; a guest turn writes nothing.
 	 */
 	async rememberScoped(
 		memory: MnemopiRememberInput,
 		options: MnemopiRememberOptions = {},
 		target?: MnemopiBankTarget,
+		author?: RowAuthor,
 	): Promise<string> {
 		const parent = this.#remoteParent();
-		if (parent) return parent.rememberScoped(memory, options, target);
+		if (parent) return parent.rememberScoped(memory, options, target, author);
 		const store = this.#resolveTarget(target).memory;
 		const [scrubbed, scrubbedOptions] = withLoopPhase("mnemopi.retain", () => redactRememberWrite(memory, options));
-		return store.remember(scrubbed, scrubbedOptions);
+		if (!this.config.provenance) return store.remember(scrubbed, scrubbedOptions);
+		const writer = author ?? agentWriteAuthor(currentTurnOrigin(this.session.sessionManager));
+		if (!writer) throw new Error("Memory is not written during a guest turn.");
+		return store.remember(scrubbed, {
+			...scrubbedOptions,
+			authorId: writer.authorId,
+			authorType: writer.authorType,
+			trustTier: writer.trustTier,
+		});
 	}
 
 	async recallForContext(query: string, signal?: AbortSignal): Promise<string | undefined> {
@@ -631,7 +680,7 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		budget?: (block: string) => string,
 	): Promise<RecallBlock | undefined> {
 		const deadline = AbortSignal.timeout(this.#automaticRecallTimeoutMs);
-		const recalled = await this.#collectRecall(query, signal ? AbortSignal.any([signal, deadline]) : deadline);
+		const recalled = await this.#collectRecall(query, {}, signal ? AbortSignal.any([signal, deadline]) : deadline);
 		if (signal?.aborted) return undefined;
 		const results: RecallCandidate[] | undefined = this.#relevanceFilterActive()
 			? await this.#filterAutomaticRecall(query, budget ? visibleCandidates(recalled, budget) : recalled, signal)
@@ -780,19 +829,104 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		return { content: prompt.render(memoryRecallChangesPrompt, { removed, updated }), memories: current };
 	}
 
+	/** The pinned memories (`mnemopi.pinnedTokenLimit`), oldest pin first per bank, whole ones only; the first that does not fit ends the list. */
+	async #pinnedLines(): Promise<string[]> {
+		const limitChars = (this.config.pinnedTokenLimit ?? 0) * 4;
+		const lines: string[] = [];
+		if (limitChars <= 0) return lines;
+		let used = 0;
+		// An alias whose banks live on another thread has no local store to read pins from.
+		const scoped = this.#scoped;
+		if (!scoped) return lines;
+		const targets = dedupeScopedTargets([scoped.retain, ...scoped.recall, ...(scoped.global ? [scoped.global] : [])]);
+		for (const target of targets) {
+			let rows: MnemopiStoredMemoryRow[];
+			try {
+				rows = await target.memory.getPinned();
+			} catch (error) {
+				logger.warn("Mnemopi: reading pinned memories failed", {
+					bank: target.bank,
+					error: toError(error).message,
+				});
+				continue;
+			}
+			for (const row of rows) {
+				if (typeof row.content !== "string") continue;
+				const line = quoteMemoryText(recalledText(row.content));
+				if (used + line.length > limitChars) return lines;
+				lines.push(line);
+				used += line.length;
+			}
+		}
+		return lines;
+	}
+
+	/**
+	 * What `mnemopi.recallEveryTurn` delivers with a prompt: the pinned memories, and what recall finds for
+	 * the prompt within `mnemopi.recallEveryTurnTokenLimit`. A recall that fails delivers the pins alone, and
+	 * the turn goes on. Undefined when there is nothing to deliver or the turn was aborted.
+	 */
+	async #turnRecall(latestPrompt: string, signal?: AbortSignal): Promise<string | undefined> {
+		const query = withLoopPhase("mnemopi.recall", () => {
+			const queryMessages = [...this.#history(), { role: "user" as const, content: latestPrompt }];
+			const composed = composeRecallQuery(latestPrompt, queryMessages, this.config.recallContextTurns);
+			return truncateRecallQuery(composed, latestPrompt, this.config.recallMaxQueryChars);
+		});
+		let results: RecallResult[] = [];
+		try {
+			results = await this.collectScopedRecallResults(query);
+			if (results.length > 0 && !signal?.aborted && this.#relevanceFilterActive()) {
+				// A failed relevance check delivers the pins alone, like a failed recall.
+				results = (await this.#filterAutomaticRecall(query, results, signal)) ?? [];
+			}
+		} catch (error) {
+			logger.warn("Mnemopi: per-turn recall failed", { bank: this.config.bank, error: toError(error).message });
+		}
+		if (signal?.aborted) return undefined;
+		const tokenLimit = this.config.recallEveryTurnTokenLimit ?? 0;
+		const recalled: string[] = [];
+		let used = 0;
+		for (const result of results) {
+			const text = quoteMemoryText(recalledText(result.content));
+			const line = result.id ? `${text} (id: ${result.id})` : text;
+			if (used + line.length > tokenLimit * 4) {
+				if (recalled.length === 0 && tokenLimit > 0) recalled.push(truncateApproxTokens(line, tokenLimit));
+				break;
+			}
+			recalled.push(line);
+			used += line.length;
+		}
+		const pinned = await this.#pinnedLines();
+		if (pinned.length === 0 && recalled.length === 0) return undefined;
+		return prompt.render(memoryTurnRecallPrompt, { pinned, recalled });
+	}
+
 	/**
 	 * A fresh recall is cut by `budget` to the prefix the prompt carries next to the memory
 	 * instructions; a reused one is resent exactly as delivered. Memories the delivered block
-	 * shows, even in part, are tracked for change reports.
+	 * shows, even in part, are tracked for change reports. With `mnemopi.recallEveryTurn`, the pinned
+	 * memories ride along, and every prompt after the first gets its own recall as a hidden message,
+	 * so the system prompt stays as the first turn left it.
 	 */
 	async beforeAgentStartPrompt(
 		promptText: string,
 		signal?: AbortSignal,
 		budget: (block: string) => string = block => this.budgetRecallBlock(block),
 	): Promise<MemoryPromptPreparation | undefined> {
-		if (!this.config.autoRecall || this.hasRecalledForFirstTurn) return undefined;
+		if (!this.config.autoRecall) return undefined;
+		const perTurn = this.config.recallEveryTurn === true && !this.aliasOf;
 		const latestPrompt = promptText.trim();
 		if (!latestPrompt) return undefined;
+		if (this.hasRecalledForFirstTurn) {
+			if (!perTurn) return undefined;
+			const turnGeneration = ++this.#recallGeneration;
+			const content = await this.#turnRecall(latestPrompt, signal);
+			if (!content) return undefined;
+			return {
+				notice: { content, details: { perTurn: true } },
+				commit: () => this.#recallGeneration === turnGeneration,
+			};
+		}
 		const generation = ++this.#recallGeneration;
 		// The transcript's recall is history: a resumed session sends it unchanged, so the
 		// prompt cache still matches, and reports what changed since as a new message.
@@ -802,18 +936,24 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 			// The note carries what it reports, so a turn that never delivers it leaves the
 			// change for the next resume to report.
 			const changes = await this.#recallChanges(persisted.memories, persisted.query);
+			// The resumed block answers the old first prompt, so this one gets its own recall.
+			const turnContent = perTurn ? await this.#turnRecall(latestPrompt, signal) : undefined;
+			const content = [changes?.content, turnContent].filter(part => part !== undefined).join("\n\n");
 			return {
 				context: persisted.text || undefined,
-				notice: changes && {
-					content: changes.content,
-					details: { scope, memories: changes.memories } satisfies MemoryRecallChangesDetails,
-				},
+				notice: content
+					? {
+							content,
+							details: changes
+								? ({ scope, memories: changes.memories } satisfies MemoryRecallChangesDetails)
+								: { perTurn: true },
+						}
+					: undefined,
 				commit: () => this.#commitRecall(generation, persisted.text, undefined),
 			};
 		}
 		const truncated = withLoopPhase("mnemopi.recall", () => {
-			const history = extractMessages(this.session.sessionManager.getEntries());
-			const queryMessages = [...history, { role: "user" as const, content: latestPrompt }];
+			const queryMessages = [...this.#history(), { role: "user" as const, content: latestPrompt }];
 			const query = composeRecallQuery(latestPrompt, queryMessages, this.config.recallContextTurns);
 			return truncateRecallQuery(query, latestPrompt, this.config.recallMaxQueryChars);
 		});
@@ -822,11 +962,22 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		// attempt per session, so the system prompt never changes mid-session. Nothing is persisted, so a
 		// resume recalls afresh.
 		const record = recall && this.#deliveredRecall(recall, budget, truncated);
+		// Pins come first, so the prompt budget never cuts them for recalled memories.
+		const pinned = perTurn ? await this.#pinnedLines() : [];
+		const withPins = (text: string | undefined): string =>
+			[pinned.length > 0 ? prompt.render(memoryTurnRecallPrompt, { pinned, recalled: [] }) : "", text ?? ""]
+				.filter(part => part !== "")
+				.join("\n\n");
 		// The staged block and the transcript carry it as delivered; the session caches the
 		// full one, which every later prompt render cuts to the current budget.
 		return {
-			context: record?.text || undefined,
-			commit: () => this.#commitRecall(generation, recall?.text ?? "", record),
+			context: withPins(record?.text) || undefined,
+			commit: () =>
+				this.#commitRecall(
+					generation,
+					withPins(recall?.text),
+					record && { ...record, text: withPins(record.text) },
+				),
 		};
 	}
 
@@ -857,12 +1008,14 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		if (!this.config.autoRetain || this.aliasOf) return;
 		await this.#restoreRetainedTurnCursor();
 		// Cheap gate first: most agent_end events are not retain turns, so skip text extraction.
-		const userTurns = withLoopPhase("mnemopi.retain", () => countUserTurns(this.session.sessionManager.getEntries()));
-		if (userTurns - this.lastRetainedTurn < this.config.retainEveryNTurns) return;
-		const messages = withLoopPhase("mnemopi.retain", () => {
-			const flat = extractMessages(this.session.sessionManager.getEntries());
-			return sliceUnretainedMessages(flat, this.lastRetainedTurn);
+		const userTurns = withLoopPhase("mnemopi.retain", () => {
+			const entries = this.session.sessionManager.getEntries();
+			return this.config.provenance ? countTurnStarts(entries) : countUserTurns(entries);
 		});
+		if (userTurns - this.lastRetainedTurn < this.config.retainEveryNTurns) return;
+		const messages = withLoopPhase("mnemopi.retain", () =>
+			sliceUnretainedMessages(this.#history(), this.lastRetainedTurn),
+		);
 		// Claimed before the write, so a turn end arriving while it runs cannot retain the same turns.
 		this.lastRetainedTurn = userTurns;
 		await this.retainMessages(messages, `${this.sessionId}-${Date.now()}`, {
@@ -873,7 +1026,7 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 	async forceRetainCurrentSession(options: { extract?: boolean } = {}): Promise<void> {
 		if (this.aliasOf) return;
 		await this.#restoreRetainedTurnCursor();
-		const flat = withLoopPhase("mnemopi.retain", () => extractMessages(this.session.sessionManager.getEntries()));
+		const flat = withLoopPhase("mnemopi.retain", () => this.#history());
 		const userTurns = flat.filter(message => message.role === "user").length;
 		const messages = withLoopPhase("mnemopi.retain", () => sliceUnretainedMessages(flat, this.lastRetainedTurn));
 		this.lastRetainedTurn = Math.max(this.lastRetainedTurn, userTurns);
@@ -883,10 +1036,53 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		});
 	}
 
+	/**
+	 * The session's user/assistant text, for recall queries and retention. Under `mnemopi.provenance` it is
+	 * tagged per turn and includes the prompts and events that arrive as custom messages (a Personal session's
+	 * collab prompts and events), which plain extraction skips.
+	 */
+	#history(): Array<{ role: string; content: string } & Partial<Pick<TurnMessage, "turn" | "turnOrigin">>> {
+		const entries = this.session.sessionManager.getEntries();
+		return this.config.provenance ? extractTurnMessages(entries) : extractMessages(entries);
+	}
+
 	async retainMessages(
-		messages: Array<{ role: string; content: string }>,
+		messages: Array<{ role: string; content: string } & Partial<Pick<TurnMessage, "turn" | "turnOrigin">>>,
 		sourceId: string,
 		options: { extract?: boolean; retainedThroughUserTurn?: number } = {},
+	): Promise<void> {
+		if (!this.config.provenance) {
+			await this.#storeTranscript(messages, sourceId, options);
+			return;
+		}
+		// Per turn, each stored under who the turn was for: the owner's words and the agent's answers to them are
+		// `owner` (facts come from the owner's words only), an outside event's text is `external` and yields no
+		// facts, and a guest's turn is not stored at all.
+		let start = 0;
+		while (start < messages.length) {
+			const { turn, turnOrigin } = messages[start];
+			let end = start + 1;
+			while (end < messages.length && messages[end].turn === turn) end++;
+			const group = messages.slice(start, end);
+			start = end;
+			if (turnOrigin?.origin === "guest") continue;
+			const external = turnOrigin?.origin === "external";
+			await this.#storeTranscript(
+				group,
+				sourceId,
+				options,
+				rowAuthor(external ? "external" : "owner", turnOrigin?.source),
+				!external,
+			);
+		}
+	}
+
+	async #storeTranscript(
+		messages: Array<{ role: string; content: string }>,
+		sourceId: string,
+		options: { extract?: boolean; retainedThroughUserTurn?: number },
+		author?: RowAuthor,
+		allowExtraction = true,
 	): Promise<void> {
 		// Label this body's transcript formatting; callers label their history extraction.
 		const prepared = withLoopPhase("mnemopi.retain", () => {
@@ -898,27 +1094,31 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		});
 		if (!prepared) return;
 		const { transcript, messageCount, extractText, embedText } = prepared;
-		const shouldExtract = options.extract !== false && extractText !== null;
-		await this.rememberInScope(transcript, {
-			source: "coding-agent-transcript",
-			importance: 0.65,
-			metadata: {
-				session_id: this.sessionId,
-				source_id: sourceId,
-				message_count: messageCount,
-				...(options.retainedThroughUserTurn === undefined
-					? {}
-					: { retained_through_user_turn: options.retainedThroughUserTurn }),
-				cwd: this.session.sessionManager.getCwd(),
+		const shouldExtract = allowExtraction && options.extract !== false && extractText !== null;
+		await this.rememberInScope(
+			transcript,
+			{
+				source: "coding-agent-transcript",
+				importance: 0.65,
+				metadata: {
+					session_id: this.sessionId,
+					source_id: sourceId,
+					message_count: messageCount,
+					...(options.retainedThroughUserTurn === undefined
+						? {}
+						: { retained_through_user_turn: options.retainedThroughUserTurn }),
+					cwd: this.session.sessionManager.getCwd(),
+				},
+				scope: "bank",
+				extract: shouldExtract,
+				extractEntities: shouldExtract,
+				extractText: shouldExtract ? extractText : null,
+				embedText,
+				veracity: "unknown",
+				memoryType: "episode",
 			},
-			scope: "bank",
-			extract: shouldExtract,
-			extractEntities: shouldExtract,
-			extractText: shouldExtract ? extractText : null,
-			embedText,
-			veracity: "unknown",
-			memoryType: "episode",
-		});
+			author,
+		);
 	}
 
 	/**
@@ -962,6 +1162,38 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 				});
 			}
 		});
+		this.#startConsolidationTimer();
+	}
+
+	/** True while the periodic consolidation timer (`mnemopi.consolidateIntervalMinutes`) is armed. */
+	get consolidationTimerActive(): boolean {
+		return this.#consolidateTimer !== undefined;
+	}
+
+	#startConsolidationTimer(): void {
+		const minutes = this.config.consolidateIntervalMinutes ?? 0;
+		if (minutes <= 0 || this.aliasOf || this.#consolidateTimer) return;
+		this.#consolidateTimer = setInterval(() => void this.consolidatePeriodically(), minutes * 60_000);
+		this.#consolidateTimer.unref();
+	}
+
+	/**
+	 * One timer tick (`mnemopi.consolidateIntervalMinutes`): flush extractions and consolidate every owned bank,
+	 * the work `/memory enqueue` does, without retaining the transcript again. A run still going skips the tick,
+	 * so runs never overlap; a failure is logged and the next tick tries again. False when nothing ran.
+	 */
+	async consolidatePeriodically(): Promise<boolean> {
+		if (this.aliasOf || this.#closed || this.#consolidating) return false;
+		this.#consolidating = true;
+		try {
+			await this.consolidate({ full: true, extract: false, retain: false });
+			return true;
+		} catch (error) {
+			this.#logLifecycleFailure("periodic consolidation", [this.#local().retain.bank], error);
+			return false;
+		} finally {
+			this.#consolidating = false;
+		}
 	}
 	#logLifecycleFailure(operation: string, banks: readonly string[], error: unknown): void {
 		logger.warn("Mnemopi: lifecycle hook failed", {
@@ -980,9 +1212,7 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		let context = persisted?.text;
 		let record: PersistedRecall | undefined;
 		if (persisted === undefined) {
-			const messages = withLoopPhase("mnemopi.recall", () =>
-				extractMessages(this.session.sessionManager.getEntries()),
-			);
+			const messages = withLoopPhase("mnemopi.recall", () => this.#history());
 			const lastUser = messages.findLast(message => message.role === "user");
 			if (!lastUser) return;
 			const truncated = withLoopPhase("mnemopi.recall", () => {
@@ -1086,6 +1316,8 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		}
 		for (const memory of this.#local().owned) {
 			await memory.flushExtractions();
+			// A periodic run suspended here can resume after dispose closed the handles.
+			if (this.#closed) return;
 			if (options.sleep === false) continue;
 			await memory.sleep({ allSessions: options.full });
 		}
@@ -1134,9 +1366,12 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		this.#recallGeneration++;
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
+		clearInterval(this.#consolidateTimer);
+		this.#consolidateTimer = undefined;
 		if (this.aliasOf) return;
 		const scoped = this.#local();
 		const closeOwned = async (): Promise<void> => {
+			this.#closed = true;
 			const results = await Promise.allSettled(scoped.owned.map(memory => memory.close()));
 			for (const result of results) {
 				if (result.status === "rejected") {
@@ -1338,6 +1573,13 @@ export function openBank(config: MnemopiBackendConfig, bank: string, options: Mn
 		authorType: "agent",
 		channelId: bank,
 		...config.providerOptions,
+		proactiveLinking: config.proactiveLinking,
+		polyphonicRecall: config.polyphonicRecall,
+		enhancedRecall: config.enhancedRecall,
+		...(config.retention === "permanent"
+			? { workingMemoryLimit: Number.POSITIVE_INFINITY, degradeEpisodic: false }
+			: {}),
+		...(config.provenance ? { provenance: true } : {}),
 		...options,
 	});
 }
@@ -1419,6 +1661,23 @@ function recalledText(content: string): string {
 /** Neutralises markup in memory text quoted into a note, so it cannot close or forge the note's tags. */
 function quoteMemoryText(text: string): string {
 	return text.replaceAll("<", "&lt;");
+}
+
+/**
+ * Why the agent may not change `row` with `op`, if it may not: the owner pinned or retracted it, or, under
+ * provenance, `update` would rewrite a row the agent did not write (the owner's words, or text from outside).
+ */
+function editProtection(
+	row: MnemopiStoredMemoryRow,
+	op: MnemopiMemoryEditOperation,
+	provenance: boolean,
+): MnemopiMemoryEditResult["reason"] {
+	const metadata = factMetadata(row.metadata_json);
+	if (metadata.pinned === true) return "pinned";
+	if (metadata.retracted_by === "owner") return "retracted";
+	if (provenance && op === "update" && typeof row.author_type === "string" && row.author_type !== "agent")
+		return "origin";
+	return undefined;
 }
 
 /** A fact row's `{subject, predicate, object, source_msg_id}` metadata, or an empty record. */

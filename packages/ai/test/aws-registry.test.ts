@@ -1,3 +1,5 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { expect, test } from "bun:test";
 import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
 import { TempDir } from "../../utils/src/temp";
@@ -66,6 +68,23 @@ test.each([
 	if (shared) await Bun.write(env.AWS_SHARED_CREDENTIALS_FILE, shared);
 	if (config) await Bun.write(env.AWS_CONFIG_FILE, config);
 	await checkMantle(expected, { ...env, AWS_PROFILE: profile });
+});
+
+test("treats shared files it may not stat (a sandbox hiding ~/.aws) as absent", async () => {
+	await using dir = await TempDir.create("aws-registry-");
+	const hidden = dir.join("hidden");
+	await fs.mkdir(hidden);
+	await Bun.write(path.join(hidden, "credentials"), credentials);
+	// stat inside a directory without search permission fails with EACCES, like a sandbox's EPERM.
+	await fs.chmod(hidden, 0o000);
+	try {
+		await checkMantle(false, {
+			AWS_SHARED_CREDENTIALS_FILE: path.join(hidden, "credentials"),
+			AWS_CONFIG_FILE: path.join(hidden, "config"),
+		});
+	} finally {
+		await fs.chmod(hidden, 0o700);
+	}
 });
 
 test("loads an implicit default config profile only when AWS_SDK_LOAD_CONFIG is enabled", async () => {

@@ -32,7 +32,9 @@ export interface Args extends TableFlagFields {
 	/** Objective for a fresh interactive goal session. */
 	goal?: string;
 	maxTime?: number;
+	/** `--warn-cost`: warn once when the session tree's spend reaches this many USD (`session.warnCost`). */
 	warnCost?: number;
+	/** `--max-cost`: stop sending model requests at this spend in USD (`session.maxCost`, the cost gate). */
 	maxCost?: number;
 	thinking?: ConfiguredThinkingLevel;
 	serviceTier?: ServiceTierOpenAISettingValue;

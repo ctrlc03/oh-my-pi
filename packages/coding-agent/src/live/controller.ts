@@ -1,4 +1,5 @@
 import * as os from "node:os";
+import { assertProviderAllowedInPrivateMode } from "@oh-my-pi/pi-ai/private-mode";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { logger, prompt, toError } from "@oh-my-pi/pi-utils";
@@ -792,6 +793,9 @@ export class LiveSessionController {
 
 	/** Offline mode reaches only the session's provider, unless `live.endpoint` names the voice server. */
 	#assertProviderAllowed(): void {
+		// Live audio is a realtime session with the openai-codex provider (or a `live.endpoint` server fed the same
+		// session context), below the pi-ai stream guard, so private mode gates it either way.
+		assertProviderAllowedInPrivateMode("openai-codex");
 		if (this.#endpoint || !cfgOffline.get(this.#session.settings)) return;
 		if (this.#session.model?.provider !== "openai-codex") {
 			throw new Error("Live audio requires the openai-codex session provider or live.endpoint in offline mode.");

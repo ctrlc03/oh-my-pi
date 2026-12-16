@@ -1,6 +1,8 @@
 import { type } from "@oh-my-pi/omptype";
 import { prompt } from "@oh-my-pi/pi-utils";
 import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { MnemopiMemoryEditResult } from "../mnemopi/state";
+import { cfgMnemopiProvenance, cfgMnemopiRetention } from "../mnemopi/settings";
 import memoryEditDescription from "../prompts/tools/memory-edit.md" with { type: "text" };
 import type { ToolSession } from ".";
 import { cfgMemoryBackend } from "../memory-backend/settings";
@@ -21,7 +23,10 @@ export class MemoryEditTool implements AgentTool<typeof memoryEditSchema> {
 	readonly approval = "read" as const;
 	readonly label = "Memory Edit";
 	get description(): string {
-		return prompt.render(memoryEditDescription);
+		return prompt.render(memoryEditDescription, {
+			permanentRetention: cfgMnemopiRetention.get(this.session.settings) === "permanent",
+			provenanceRules: cfgMnemopiProvenance.get(this.session.settings),
+		});
 	}
 	readonly parameters = memoryEditSchema;
 	readonly strict = true;
@@ -46,11 +51,28 @@ export class MemoryEditTool implements AgentTool<typeof memoryEditSchema> {
 			replacementId: params.replacement_id,
 		});
 		const location = result.bank ? ` in bank ${result.bank}${result.store ? ` (${result.store})` : ""}` : "";
-		let text = `Memory ${id} ${result.status}${location}.`;
-		if (result.status === "not_found") text = `Memory ${id} was not found${location}.`;
-		else if (result.status === "not_editable") {
-			text = `Memory ${id} is a read-only fact${location}; it cannot be edited. Read it with memory://${id}.`;
-		}
+		const text = editResultText(params, result, location);
 		return { content: [{ type: "text", text }], details: result };
+	}
+}
+
+/** What the agent is told about an edit: the outcome, or why the row was left as it is. */
+function editResultText(params: MemoryEditParams, result: MnemopiMemoryEditResult, location: string): string {
+	const id = params.id;
+	switch (result.status) {
+		case "not_found":
+			return `Memory ${id} was not found${location}.`;
+		case "not_editable":
+			return `Memory ${id} is a read-only fact${location}; it cannot be edited. Read it with memory://${id}.`;
+		case "protected":
+			return result.reason === "origin"
+				? `Memory ${id} was not written by you${location}: it holds the owner's words or text from outside, so it cannot be rewritten. Invalidate it and retain a corrected memory instead.`
+				: result.reason === "pinned"
+					? `Memory ${id} is pinned by the owner${location}; it stays exactly as it is. Tell the owner if it looks wrong, and leave it to them to unpin it.`
+					: `Memory ${id} was retracted by the owner${location}; leave it as it is.`;
+		default:
+			return result.kept
+				? `Memory ${id} forgotten${location}: it is retired from recall, and the row is kept (retention is permanent).`
+				: `Memory ${id} ${result.status}${location}.`;
 	}
 }

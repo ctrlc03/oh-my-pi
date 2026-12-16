@@ -38,6 +38,7 @@ import type {
 	SimpleStreamOptions,
 } from "@oh-my-pi/pi-ai";
 import { completeSimple, isUsageLimitOutcome, resolveModelServiceTier, streamSimple } from "@oh-my-pi/pi-ai";
+import { isPrivateModeActive } from "@oh-my-pi/pi-ai/private-mode";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
 import { modelsAreEqual } from "@oh-my-pi/pi-catalog/models";
@@ -97,6 +98,7 @@ import type { CursorMcpResourceAdapter } from "../cursor";
 import { estimateContextToolSchemaTokens } from "./context-usage";
 import type { PlanModeState } from "../plan-mode/state";
 import advisorBoundaryGuidance from "../prompts/advisor/boundary-guidance.md" with { type: "text" };
+import advisorBoundaryAnswer from "../prompts/advisor/boundary-answer.md" with { type: "text" };
 import advisorSystemPrompt from "../prompts/advisor/system.md" with { type: "text" };
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import type { ImageDescriptions } from "../utils/image-vision-fallback";
@@ -266,6 +268,14 @@ export function planAdvisorUsageLimitWait(args: AdvisorUsageLimitWaitArgs): numb
  * per-delivery noise.
  */
 const ADVISOR_BOUNDARY_GUIDANCE = advisorBoundaryGuidance.trim();
+/**
+ * Closing line of a boundary batch that starts a continuation, sourced from
+ * `prompts/advisor/boundary-answer.md`: the user already read the answer the
+ * review is about, so a revision restates it whole instead of leaving a delta
+ * below the advisor card. Every such batch carries it (unlike the guidance header):
+ * it decides what the continuation writes.
+ */
+const ADVISOR_BOUNDARY_ANSWER = advisorBoundaryAnswer.trim();
 const ADVISOR_BOUNDARY_GUIDANCE_TURNS = 50;
 
 /**
@@ -698,7 +708,8 @@ export class SessionAdvisors {
 
 	constructor(host: SessionAdvisorsHost, options: SessionAdvisorsOptions) {
 		this.#host = host;
-		this.#advisorEnabled = options.enabled;
+		// A private session has no advisor: it would hand the transcript to a second model.
+		this.#advisorEnabled = options.enabled && !isPrivateModeActive();
 		this.#advisorTools = options.tools;
 		this.#advisorGetToolContext = options.getToolContext;
 		this.#advisorMcpResources = options.mcpResources;
@@ -1962,10 +1973,12 @@ export class SessionAdvisors {
 		// would have granted it. The loop may still report streaming here, and an
 		// aside would be drained into an extra turn that skips the continuation latch.
 		if (this.#terminalUnwindActive && terminalAnswerNoQueuedWork) {
+			const continues = this.#continuesFinishedRun(severity);
+			const batch = formatAdvisorBatchContent(notes);
 			this.#deliverAdvisorBatch(
 				notes,
-				formatAdvisorBatchContent(notes),
-				this.#continuesFinishedRun(severity),
+				continues ? `${batch}\n${ADVISOR_BOUNDARY_ANSWER}` : batch,
+				continues,
 				advisor,
 			);
 			return;
@@ -2019,12 +2032,10 @@ export class SessionAdvisors {
 			this.#advisorPrimaryTurnsCompleted - this.#advisorBoundaryGuidanceLastTurn >= ADVISOR_BOUNDARY_GUIDANCE_TURNS;
 		if (showGuidance) this.#advisorBoundaryGuidanceLastTurn = this.#advisorPrimaryTurnsCompleted;
 		const batch = formatAdvisorBatchContent(notes, { currentTurn: this.#advisorPrimaryTurnsCompleted });
-		const content = showGuidance ? `${ADVISOR_BOUNDARY_GUIDANCE}\n${batch}` : batch;
-		this.#deliverAdvisorBatch(
-			notes,
-			content,
-			notes.some(n => this.#continuesFinishedRun(n.severity)),
-		);
+		const continues = notes.some(n => this.#continuesFinishedRun(n.severity));
+		const headed = showGuidance ? `${ADVISOR_BOUNDARY_GUIDANCE}\n${batch}` : batch;
+		const content = continues ? `${headed}\n${ADVISOR_BOUNDARY_ANSWER}` : headed;
+		this.#deliverAdvisorBatch(notes, content, continues);
 	}
 
 	/**
@@ -3115,6 +3126,7 @@ export class SessionAdvisors {
 	 * @returns true when the advisor is actively running after the call.
 	 */
 	setAdvisorEnabled(enabled: boolean): boolean {
+		if (enabled && isPrivateModeActive()) return false;
 		this.#advisorEnabled = enabled;
 		if (enabled) {
 			if (this.#advisors.length > 0 && !this.#advisorRuntimeMatchesCurrentConfig()) {

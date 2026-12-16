@@ -31,10 +31,11 @@ export const SETTING_TABS: SettingTab[] = [
  */
 export const TAB_GROUPS: Record<SettingTab, readonly string[]> = {
 	appearance: ["Theme", "Composer", "Status Line", "Display", "Images"],
-	model: ["Thinking", "Sampling", "Prompt", "Retry & Fallback", "Advisor", "Prewalk", "Vision"],
+	model: ["Thinking", "Sampling", "Prompt", "Retry & Fallback", "Advisor", "Prewalk", "Vision", "Routing"],
 	interaction: [
 		"Input",
 		"Approvals",
+		"Sandbox",
 		"Notifications",
 		"Speech",
 		"Collab",
@@ -43,6 +44,7 @@ export const TAB_GROUPS: Record<SettingTab, readonly string[]> = {
 		"Startup & Updates",
 		"Power",
 		"Agent",
+		"Profiles",
 		"Git",
 		"Skills",
 	],

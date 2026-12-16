@@ -1160,6 +1160,10 @@ describe("settings, MCP, SSH, plugins, and context commands", () => {
 			skills: [],
 			agent: { state: { tools: [] }, tokenizer: new Tokenizer() },
 			systemPrompt: ["You are a helpful assistant."],
+			// The report ranks what fills the context through the session, so the fake session supplies that too.
+			getContextItems: () => [
+				{ id: "system", kind: "systemPrompt", label: "System prompt", tokens: 8, share: 0.5, count: 1, targets: [] },
+			],
 			messages: [
 				{ role: "user", content: "Hello, how are you?" },
 				{ role: "assistant", content: [{ type: "text", text: "I am doing well." }] },
@@ -1167,6 +1171,8 @@ describe("settings, MCP, SSH, plugins, and context commands", () => {
 		});
 		expect(await run("/context", runtime)).toEqual(CONSUMED);
 		expect(output[0]).toContain("tokens");
+		expect(output[0]).toContain("What fills the context:");
+		expect(output[0]).toContain("System prompt");
 		expect(output[0].split("\n").length).toBeGreaterThan(1);
 	});
 });

@@ -462,6 +462,7 @@ export class Agent {
 	#interruptMode: "immediate" | "wait";
 	#sessionId?: string;
 	#deadline?: number;
+	#shouldStop?: () => boolean;
 	#promptCacheKey?: string;
 	#metadata?: Record<string, unknown>;
 	#metadataResolver?: (provider: string) => Record<string, unknown> | undefined;
@@ -653,6 +654,18 @@ export class Agent {
 		this.transformAssistantMessagePreservesToolCalls = opts.transformAssistantMessagePreservesToolCalls;
 		this.#telemetry = opts.telemetry;
 		this.#transformProviderContext = opts.transformProviderContext;
+	}
+
+	/** The transform every provider request applies to the message list before conversion (see {@link AgentOptions.transformContext}). */
+	get transformContext(): ((messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>) | undefined {
+		return this.#transformContext;
+	}
+
+	/** Replace the transform; the next provider request uses it. A host that rewrites the context wraps the previous one. */
+	set transformContext(
+		value: ((messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>) | undefined,
+	) {
+		this.#transformContext = value;
 	}
 
 	/**
@@ -1432,6 +1445,11 @@ export class Agent {
 
 	setOnBeforeYield(fn: (() => Promise<void> | void) | undefined): void {
 		this.#onBeforeYield = fn;
+	}
+
+	/** Install the boundary stop predicate; see {@link AgentLoopConfig.shouldStop}. */
+	setShouldStop(fn: (() => boolean) | undefined): void {
+		this.#shouldStop = fn;
 	}
 	setOnTurnEnd(
 		fn:
@@ -2292,6 +2310,7 @@ export class Agent {
 			detachSignal: detachController.signal,
 			sessionId: this.#sessionId,
 			deadline: this.#deadline,
+			shouldStop: () => this.#shouldStop?.() === true,
 			promptCacheKey: this.#promptCacheKey,
 			metadata: this.#metadataResolver ? undefined : this.#metadata,
 			metadataResolver: this.#metadataResolver,

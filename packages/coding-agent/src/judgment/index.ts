@@ -105,6 +105,8 @@ export interface JudgeDeps {
 	sessionModel?: Model;
 	sessionId?: string;
 	metadataResolver?: (provider: string) => Record<string, unknown> | undefined;
+	/** Model role whose candidates answer; defaults to `judge`. */
+	role?: string;
 	/** Why the judgment runs (`find`, `ttsr`, `judge_batch`, …); labels ledger entries and telemetry spans. */
 	purpose: string;
 	/**
@@ -194,14 +196,17 @@ interface RegistryWithRejections extends ModelRegistry {
 	[kRejections]?: Map<string, CandidateRejection>;
 	[kRejectionListeners]?: Set<() => void>;
 	[kTimeouts]?: Map<string, number>;
-	[kRoleChain]?: {
-		settings: Settings;
-		revision: number;
-		pool: Model[];
-		roleChain: RoleChainCandidate[];
-		list: RoleChainCandidate[];
-		expiresAt: number;
-	};
+	[kRoleChain]?: Map<
+		string,
+		{
+			settings: Settings;
+			revision: number;
+			pool: Model[];
+			roleChain: RoleChainCandidate[];
+			list: RoleChainCandidate[];
+			expiresAt: number;
+		}
+	>;
 }
 
 /**
@@ -213,15 +218,17 @@ interface RegistryWithRejections extends ModelRegistry {
 function cachedJudgeRoleChain(
 	settings: Settings,
 	registry: RegistryWithRejections,
+	role: string,
 ): { pool: Model[]; roleChain: RoleChainCandidate[]; list: RoleChainCandidate[] } {
 	const now = Date.now();
 	const revision = settings.revision;
-	const cached = registry[kRoleChain];
+	const cache = (registry[kRoleChain] ??= new Map());
+	const cached = cache.get(role);
 	if (cached && cached.settings === settings && cached.revision === revision && now < cached.expiresAt) {
 		return cached;
 	}
-	const pool = roleCandidatePool("judge", settings, registry);
-	const roleChain = resolveRoleChain("judge", settings, pool);
+	const pool = roleCandidatePool(role, settings, registry);
+	const roleChain = resolveRoleChain(role, settings, pool);
 	const entry = {
 		settings,
 		revision,
@@ -230,7 +237,7 @@ function cachedJudgeRoleChain(
 		list: textJudgeRoleChain(roleChain),
 		expiresAt: now + CANDIDATE_TTL_MS,
 	};
-	registry[kRoleChain] = entry;
+	cache.set(role, entry);
 	return entry;
 }
 
@@ -499,6 +506,27 @@ export function judgeGateOpen(
 ): boolean {
 	if (mode !== "auto") return mode === "on";
 	return registry !== undefined && hasNativeJudge(settings, registry, sessionModel);
+}
+
+/** What the `judge` role would answer with, for a person to read before a feature relies on it. */
+export interface JudgeDescription {
+	/** Backend of the first candidate; see {@link JudgeKind}. */
+	kind: JudgeKind;
+	/** The role names this model itself (`modelRoles.judge`), rather than the chain falling through to a general-purpose one. */
+	explicit: boolean;
+	/** `provider/id` of the first candidate. */
+	label: string;
+}
+
+/**
+ * The first candidate of the `judge` role chain, or undefined when no model is available. `explicit` tells a model
+ * somebody assigned to the role from one the chain fell through to (tiny, smol, default, the session model), which may
+ * be an expensive chat model.
+ */
+export function describeJudge(settings: Settings, registry: ModelRegistry): JudgeDescription | undefined {
+	const [primary] = judgeRoleChain(settings, registry);
+	if (primary === undefined) return undefined;
+	return { kind: kindOf(primary), explicit: primary.explicit, label: `${primary.model.provider}/${primary.model.id}` };
 }
 
 /**
@@ -832,7 +860,7 @@ export class ChainJudge implements Judge {
 
 	#roleChains(): { roleChain: RoleChainCandidate[]; list: RoleChainCandidate[] } {
 		const { settings, registry, leadModel, purpose } = this.#deps;
-		const cached = cachedJudgeRoleChain(settings, registry);
+		const cached = cachedJudgeRoleChain(settings, registry, this.#deps.role ?? "judge");
 		const selector = leadModel?.trim();
 		if (!selector) return cached;
 		if (this.#lead?.source === cached) return this.#lead;
@@ -907,7 +935,7 @@ export class ChainJudge implements Judge {
 			// aggregates these same attempts and must never be billed again.
 			onAttempt: attempt =>
 				this.#report({
-					role: "judge",
+					role: this.#deps.role ?? "judge",
 					api: attempt.api,
 					provider: attempt.provider,
 					model: attempt.model,

@@ -84,7 +84,11 @@ export const PRINT_MODE_ADVISOR_DRAIN_TIMEOUT_MS = 10 * 60_000;
 export const PRINT_MODE_ERROR_ADVISOR_DRAIN_TIMEOUT_MS = 30_000;
 /** Largest setTimeout delay before 32-bit overflow (Node/Bun fire in ~1 ms past this). */
 const MAX_TIMER_MS = 2_147_483_647;
-/** Exit status of a run the cost gate stopped (`--max-cost` / `session.maxCost` reached). */
+/**
+ * Exit status of a run the cost gate stopped (`--max-cost` / `session.maxCost` reached, or a profile day/month limit):
+ * the gate refused a model request. The companion reads it as "`--max-cost` stopped the run"
+ * (`OMP_EXIT_BUDGET` in `packages/collab-web/scripts/companion-personal-run.ts`).
+ */
 export const PRINT_MODE_COST_CAP_EXIT_CODE = 3;
 
 /** Sanitize untrusted text (server names, errors) into one stderr-safe line. */
@@ -881,6 +885,7 @@ async function runPrintModeCore(
 	// A run without a valid result exits 4, even when a command was refused or persistence failed: the schema
 	// check runs only when no turn failed, no wait expired and strict MCP held, so it outranks only those two.
 	if (schemaFailed) return OUTPUT_SCHEMA_NO_RESULT_EXIT_CODE;
-	if (terminalFailure || durabilityFailure || strictMCPFailure || builtinFailed || asyncWaitExpired) return 1;
+	if (durabilityFailure || strictMCPFailure || builtinFailed || asyncWaitExpired) return 1;
+	if (terminalFailure) return 1;
 	return costCapped ? PRINT_MODE_COST_CAP_EXIT_CODE : 0;
 }

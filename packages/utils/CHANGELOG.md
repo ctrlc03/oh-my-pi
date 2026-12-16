@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `getFileSnapshotsDir`, the agent-dir folder holding the per-repository working-tree snapshot stores used by rewind
 ## [19.7.0] - 2026-12-15
 
 ### Fixed

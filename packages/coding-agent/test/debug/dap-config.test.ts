@@ -69,8 +69,8 @@ describe("DAP adapter configuration", () => {
 		});
 
 		const { rootMarkers: _, ...resolved } = custom;
-		expect(resolveAdapter("custom-jvm", cwd)).toMatchObject({ name: "custom-jvm", ...resolved });
-		const selected = selectLaunchAdapter(path.join("src", "Main.java"), cwd);
+		expect(await resolveAdapter("custom-jvm", cwd)).toMatchObject({ name: "custom-jvm", ...resolved });
+		const selected = await selectLaunchAdapter(path.join("src", "Main.java"), cwd);
 		expect(selected.kind === "adapter" && selected.adapter.name).toBe("custom-jvm");
 	});
 
@@ -81,7 +81,7 @@ describe("DAP adapter configuration", () => {
 			"dap.json": { adapters: { debugpy: { args, launchDefaults: { justMyCode: false } } } },
 		});
 
-		const config = getAdapterConfigs(cwd).debugpy;
+		const config = (await getAdapterConfigs(cwd)).debugpy;
 		expect(config).toMatchObject({ command: "python", args });
 		expect(config.fileTypes).toContain(".py");
 		expect(config.launchDefaults).toMatchObject({ request: "launch", justMyCode: false });
@@ -105,7 +105,7 @@ describe("DAP adapter configuration", () => {
 			].join("\n"),
 		});
 
-		const selected = selectLaunchAdapter("Main.kt", cwd);
+		const selected = await selectLaunchAdapter("Main.kt", cwd);
 		if (selected.kind !== "adapter") throw new Error("expected the YAML adapter");
 		expect(selected.adapter.name).toBe("yaml-kotlin");
 		expect(selected.adapter.launchDefaults).toEqual({ request: "launch", projectRoot: "." });
@@ -118,7 +118,7 @@ describe("DAP adapter configuration", () => {
 			"dap.json": { adapters: { relative: { command: relative, fileTypes: [".rel"] } } },
 		});
 
-		expect(resolveAdapter("relative", cwd)).toMatchObject({
+		expect(await resolveAdapter("relative", cwd)).toMatchObject({
 			command: relative,
 			resolvedCommand: path.join(cwd, relative),
 		});
@@ -136,7 +136,7 @@ describe("DAP adapter configuration", () => {
 		process.env.OMP_MARKETPLACE_DIR = path.join(cwd, "marketplaces");
 		await injectPluginDirRoots(cwd, [path.join(cwd, "plugins", "acme-debug")], cwd);
 
-		expect(getAdapterConfigs(cwd)["acme-ruby"]?.command).toBe("ruby-debug-adapter");
+		expect((await getAdapterConfigs(cwd))["acme-ruby"]?.command).toBe("ruby-debug-adapter");
 	});
 
 	it("ignores invalid custom adapters without discarding valid configs", async () => {
@@ -149,7 +149,7 @@ describe("DAP adapter configuration", () => {
 			},
 		});
 
-		const config = getAdapterConfigs(cwd);
+		const config = await getAdapterConfigs(cwd);
 		expect(config["missing-command"]).toBeUndefined();
 		expect(config.valid?.command).toBe("bun");
 	});
@@ -198,7 +198,7 @@ describe("DAP adapter configuration", () => {
 			const command = path.join(cwd, "tools", "missing-dlv");
 			await fs.writeFile(path.join(cwd, "dap.json"), JSON.stringify({ adapters: { dlv: { command } } }));
 
-			expect(selectLaunchAdapter(path.join(cwd, program), cwd, undefined, kind)).toEqual({
+			expect(await selectLaunchAdapter(path.join(cwd, program), cwd, undefined, kind)).toEqual({
 				kind: "unavailable",
 				adapterName: "dlv",
 				command,
@@ -229,7 +229,9 @@ describe("DAP adapter configuration", () => {
 		});
 		const which = vi.spyOn(piUtils, "$which").mockReturnValue(path.join(cwd, "global", "dlv"));
 
-		const command = selectedCommand(selectLaunchAdapter(path.join(cwd, "services/api/main.go"), cwd, requested));
+		const command = selectedCommand(
+			await selectLaunchAdapter(path.join(cwd, "services/api/main.go"), cwd, requested),
+		);
 
 		expect(command).toBe(path.join(cwd, nested ? "services/api" : "", "bin", "dlv"));
 		expect(which).not.toHaveBeenCalled();
@@ -242,9 +244,9 @@ describe("DAP adapter configuration", () => {
 			"bin/dlv": EXECUTABLE,
 		});
 
-		expect(selectedCommand(selectLaunchAdapter(path.join(cwd, "cmd/worker"), cwd, undefined, "directory"))).toBe(
-			path.join(cwd, "bin", "dlv"),
-		);
+		expect(
+			selectedCommand(await selectLaunchAdapter(path.join(cwd, "cmd/worker"), cwd, undefined, "directory")),
+		).toBe(path.join(cwd, "bin", "dlv"));
 	});
 
 	it("re-resolves an adapter installed after an earlier miss", async () => {
@@ -254,10 +256,10 @@ describe("DAP adapter configuration", () => {
 		await fs.writeFile(path.join(cwd, "dap.json"), JSON.stringify({ adapters: { dlv: { command } } }));
 		const program = path.join(cwd, "main.go");
 
-		expect(selectLaunchAdapter(program, cwd)).toEqual({ kind: "unavailable", adapterName: "dlv", command });
+		expect(await selectLaunchAdapter(program, cwd)).toEqual({ kind: "unavailable", adapterName: "dlv", command });
 		await fs.mkdir(path.dirname(command), { recursive: true });
 		await fs.writeFile(command, EXECUTABLE);
 		await fs.chmod(command, 0o755);
-		expect(selectedCommand(selectLaunchAdapter(program, cwd))).toBe(command);
+		expect(selectedCommand(await selectLaunchAdapter(program, cwd))).toBe(command);
 	});
 });

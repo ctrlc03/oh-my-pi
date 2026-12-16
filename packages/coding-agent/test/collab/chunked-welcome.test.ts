@@ -19,10 +19,10 @@ import {
 } from "../helpers/tcodingagen21";
 import { installInMemoryRelay, uninstallInMemoryRelay } from "./helpers/in-memory-relay";
 
-/** 96 × 16 KB ≈ 1.5 MB: several of the host's 512 KB chunks. */
+/** 48 × 16 KB ≈ 770 KB: several of the host's 128 KB chunks, yet under WELCOME_TAIL_BYTES so a paging guest still gets the whole session. */
 const snapshot = {
 	header: sessionHeader("sess-large"),
-	entries: Array.from({ length: 96 }, (_, i): SessionEntry => ({
+	entries: Array.from({ length: 48 }, (_, i): SessionEntry => ({
 		type: "message",
 		id: `e${i}`,
 		parentId: null,

@@ -21,7 +21,16 @@
  * Transport follows the launch daemon broker conventions: the native
  * `IpcServer`/`IpcConnection` line framing, newline-delimited JSON envelopes,
  * per-request bearer authentication, and bounded frames. Guests never publish;
- * this registry is host-only.
+ * hosts and idle processes do.
+ *
+ * Interactive processes that are not hosting publish an *idle* entry: same
+ * directory, token, and socket model, but version-2 metadata tagged
+ * `kind: "idle"`. Its IPC offers `snapshot` (identity only) and `start`, which
+ * makes the process host exactly as `/collab` would and returns the link for
+ * the requested access. An omp that predates idle entries only understands
+ * version 1: it skips the unknown version without connecting and prunes the
+ * file only once the owning PID is gone, so idle entries never show up as
+ * hosts there and never disturb its listing.
  */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -29,9 +38,16 @@ import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import { IpcConnection, IpcServer, ipcEndpoint } from "@oh-my-pi/pi-natives";
 import { getBaseConfigRoot, isEnoent, isFsError } from "@oh-my-pi/pi-utils";
+import type { AgentRef } from "@oh-my-pi/pi-wire";
 
-/** Discovery metadata / IPC protocol version. Mixed omp versions fail safely. */
+/** Discovery metadata / IPC protocol version of hosting rooms. Mixed omp versions fail safely. */
 export const COLLAB_REGISTRY_VERSION = 1;
+/**
+ * Metadata / IPC version of idle entries. A version this omp's predecessors do
+ * not know, so they skip (and never prune a live) entry instead of listing it
+ * as a host or rejecting it as malformed.
+ */
+export const COLLAB_IDLE_REGISTRY_VERSION = 2;
 
 /** Reject request lines beyond this size; a valid request is <300 bytes. */
 const MAX_REQUEST_BYTES = 4 * 1024;
@@ -49,9 +65,85 @@ const MAX_SNAPSHOT_FIELD_CHARS = 1024;
 const DEFAULT_QUERY_TIMEOUT_MS = 1_500;
 /** Concurrency bound for querying discovery entries. */
 const LIST_CONCURRENCY = 8;
+/** Idle `start` replies once the room is open: the host's relay connect timeout (15 s) plus slack. */
+const DEFAULT_START_TIMEOUT_MS = 30_000;
+/** Longest failure message sent over an endpoint. */
+const MAX_ERROR_MESSAGE_CHARS = 300;
 
 /** Access a link grants: `view` (bare room key) or `control` (room key + write token). */
 export type CollabAccess = "view" | "control";
+
+/** Longest todo task text a snapshot carries: a one-line status on a session card needs no more. */
+export const MAX_TODO_TEXT_CHARS = 200;
+
+/**
+ * Progress of a session's todo list, small enough to ride along on every
+ * snapshot so a session list can show it without opening the session. Counts
+ * match the app's task list: abandoned tasks are neither done nor remaining.
+ */
+export interface CollabTodoSummary {
+	/** Completed tasks. */
+	done: number;
+	/** Every task that is not abandoned. */
+	total: number;
+	/** The task being worked on (the in-progress one, else the first pending one); null when nothing is open. */
+	current: string | null;
+	/** The last task completed; what a card shows once nothing is current. */
+	lastDone: string | null;
+}
+
+/** A todo task's text as a single bounded line. */
+function todoText(content: string): string {
+	const line = content.replace(/\s+/g, " ").trim();
+	return line.length > MAX_TODO_TEXT_CHARS ? `${line.slice(0, MAX_TODO_TEXT_CHARS - 1)}…` : line;
+}
+
+/** The summary of a todo list; undefined for a list with no task to report on. */
+export function summarizeTodoPhases(
+	phases: readonly { tasks: readonly { content: string; status: string }[] }[],
+): CollabTodoSummary | undefined {
+	let done = 0;
+	let total = 0;
+	let current: string | undefined;
+	let firstPending: string | undefined;
+	let lastDone: string | undefined;
+	for (const phase of phases) {
+		for (const task of phase.tasks) {
+			if (task.status === "abandoned") continue;
+			total++;
+			if (task.status === "completed") {
+				done++;
+				lastDone = task.content;
+			} else if (task.status === "in_progress") {
+				current ??= task.content;
+			} else if (task.status === "pending") {
+				firstPending ??= task.content;
+			}
+		}
+	}
+	if (total === 0) return undefined;
+	const open = current ?? firstPending;
+	return {
+		done,
+		total,
+		current: open === undefined ? null : todoText(open),
+		lastDone: lastDone === undefined ? null : todoText(lastDone),
+	};
+}
+
+/**
+ * The todo summary a session's snapshot carries. A list with nothing open that an earlier request finished (the user
+ * has prompted since it last changed) is left out: a session list would otherwise keep showing that request's last
+ * task as the session's work, for hours after the agent moved on without a list.
+ */
+export function sessionTodoSummary(session: {
+	getTodoPhases(): readonly { tasks: readonly { content: string; status: string }[] }[];
+	promptedSinceTodoChange(): boolean;
+}): CollabTodoSummary | undefined {
+	const summary = summarizeTodoPhases(session.getTodoPhases());
+	if (summary?.current === null && session.promptedSinceTodoChange()) return undefined;
+	return summary;
+}
 
 /**
  * Non-capability host state, computed by the host process at query time.
@@ -95,6 +187,23 @@ export interface CollabHostSnapshot {
 	 * that stopped.
 	 */
 	busy: boolean | null;
+	/**
+	 * Whether anything besides the model loop is still going: an open run, a running background job, service or
+	 * subagent, or a queued wake-up (see `AgentSession.hasBackgroundWork`). Ending the process would cancel it.
+	 *
+	 * Absent or `null` when the host does not report it (an omp older than this field, a vendor agent host):
+	 * unknown is not idle, so a consumer treats it as work in progress.
+	 */
+	background?: boolean | null;
+	/**
+	 * The vendor agent behind a foreign (non-omp) session host; absent for an omp session.
+	 * A lister that predates the field ignores it.
+	 */
+	agent?: AgentRef;
+	/** Todo progress of the session; absent while it has no todo list or on an omp that predates the field. */
+	todo?: CollabTodoSummary;
+	/** `true` for a private session (model requests limited to `private.providers`); absent otherwise and on an omp that predates the field. */
+	private?: boolean;
 	/** Highest access the registry will hand out for this host. */
 	access: CollabAccess;
 }
@@ -113,6 +222,58 @@ export interface CollabResolvedLink {
 	generation: number;
 	access: CollabAccess;
 	url: string;
+}
+
+/**
+ * Non-capability state of an interactive omp process that is not hosting.
+ * Free-form strings are bounded to {@link MAX_SNAPSHOT_FIELD_CHARS} on the wire.
+ */
+export interface CollabIdleSnapshot {
+	/** Random per-process identity; shared with the process's host entries once it hosts. */
+	instanceId: string;
+	/** Process ID. */
+	pid: number;
+	/** Session ID of the conversation the process is driving. */
+	sessionId: string;
+	/** Human-readable session name, when one is set. */
+	sessionName: string | null;
+	/** Working directory of the session. */
+	cwd: string;
+	/** Model the session is currently using, when one is selected. */
+	model: { provider: string; id: string } | null;
+	/** Epoch milliseconds when the process started. */
+	startedAt: number;
+	/** Whether the session is running a turn right now. */
+	busy: boolean;
+	/** See {@link CollabHostSnapshot.todo}. */
+	todo?: CollabTodoSummary;
+	/** See {@link CollabHostSnapshot.private}. */
+	private?: boolean;
+}
+
+/** Result of starting hosting through an idle entry; carries the capability for `access`. */
+export interface CollabIdleStartResult {
+	generation: number;
+	access: CollabAccess;
+	url: string;
+}
+
+/** Live process state served over an idle entry's IPC endpoint. */
+export interface CollabIdleRegistrySource {
+	/** Current metadata; throws while the process cannot be started hosting (hosting already, guest, shutting down). */
+	snapshot(): CollabIdleSnapshot;
+	/**
+	 * Start hosting with at most `access` and resolve once the room is open and
+	 * published. Throws {@link CollabLinkError} (`not_startable`,
+	 * `access_unavailable`, `start_failed`) when it cannot.
+	 */
+	start(access: CollabAccess): Promise<CollabIdleStartResult>;
+}
+
+/** Hosts and idle processes found by {@link listCollabSessions}. */
+export interface CollabSessionListing {
+	hosts: CollabHostSnapshot[];
+	idle: CollabIdleSnapshot[];
 }
 
 /** Handle returned by {@link publishCollabHost}; closing withdraws the host. */
@@ -144,8 +305,20 @@ export interface CollabListOptions extends CollabRegistryOptions {
 	timeoutMs?: number;
 }
 
+export interface CollabRemoteStartOptions extends CollabListOptions {
+	/** Deadline for an idle process to open and publish its room, in milliseconds. */
+	startTimeoutMs?: number;
+}
+
 /** Stable failure codes for {@link resolveCollabHostLink}; never carry URLs. */
-export type CollabLinkErrorCode = "not_found" | "ambiguous" | "stale_generation" | "access_unavailable" | "unreachable";
+export type CollabLinkErrorCode =
+	| "not_found"
+	| "ambiguous"
+	| "stale_generation"
+	| "access_unavailable"
+	| "unreachable"
+	| "not_startable"
+	| "start_failed";
 
 export class CollabLinkError extends Error {
 	readonly code: CollabLinkErrorCode;
@@ -168,6 +341,8 @@ export function collabHostsRuntimeDir(): string {
 
 interface DiscoveryMetadata {
 	version: number;
+	/** Entry flavour for version 2 and later; absent on host entries. */
+	kind?: string;
 	instanceId: string;
 	pid: number;
 	endpoint: string;
@@ -178,10 +353,27 @@ interface DiscoveryMetadata {
 const INSTANCE_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
 const InstanceId = type(INSTANCE_ID_PATTERN);
 const Access = type("'view' | 'control'");
+const Model = type({ "+": "delete", provider: "string", id: "string" }).or("null");
+const Agent = type({ "+": "delete", id: "string", name: "string" });
+const Todo = type({
+	"+": "delete",
+	done: "number.integer >= 0",
+	total: "number.integer >= 0",
+	current: "string | null",
+	lastDone: "string | null",
+});
+
+/** `{ todo }` for a well-formed summary of a newer host, nothing for an absent or malformed one: a list without it still lists. */
+function parseTodo(raw: unknown): { todo?: CollabTodoSummary } {
+	const todo = Todo(raw);
+	return todo instanceof type.errors ? {} : { todo };
+}
 
 const DiscoveryMetadataShape = type({
 	"+": "delete",
 	version: "number",
+	// Entry flavour for version 2 and later; a non-string reads as absent.
+	"kind?": "unknown",
 	instanceId: InstanceId,
 	pid: "number.integer > 0",
 	endpoint: "string > 0",
@@ -197,7 +389,8 @@ function parseDiscoveryMetadata(text: string): DiscoveryMetadata | null {
 		return null;
 	}
 	const meta = DiscoveryMetadataShape(raw);
-	return meta instanceof type.errors ? null : meta;
+	if (meta instanceof type.errors) return null;
+	return { ...meta, kind: typeof meta.kind === "string" ? meta.kind : undefined };
 }
 
 function tokenMatches(expected: string, presented: unknown): boolean {
@@ -216,7 +409,7 @@ const SnapshotShape = type({
 	sessionId: "string",
 	sessionName: "string | null",
 	cwd: "string",
-	model: type({ "+": "delete", provider: "string", id: "string" }).or("null"),
+	model: Model,
 	startedAt: "number",
 	participants: "number",
 	relayConnected: "boolean",
@@ -228,6 +421,14 @@ const SnapshotShape = type({
 	// snapshot simply omits the field, and a missing one reads as unknown
 	// (`null`) rather than rejecting an otherwise healthy host.
 	"busy?": "boolean | null",
+	// The todo progress of a host that reports it; a malformed value reads as absent.
+	"todo?": "unknown",
+	// Added after `busy` for the same reason; a host without it reports unknown work in progress.
+	"background?": "boolean | null",
+	// The vendor agent of a foreign host; a malformed value reads as absent (an omp host).
+	"agent?": "unknown",
+	// Added with private sessions; an older host omits it and reads as not private.
+	"private?": "true",
 	access: Access,
 });
 
@@ -235,22 +436,58 @@ const SnapshotShape = type({
 export type CollabInputKind = "approval" | "ask" | "dialog";
 
 function parseSnapshot(raw: unknown): CollabHostSnapshot | null {
-	const snapshot = SnapshotShape(raw);
-	if (snapshot instanceof type.errors) return null;
-	const { inputKind, ...fields } = snapshot;
-	const host: CollabHostSnapshot = Object.assign(fields, { busy: fields.busy ?? null });
+	const parsed = SnapshotShape(raw);
+	if (parsed instanceof type.errors) return null;
+	const { agent: rawAgent, todo: rawTodo, inputKind, ...snapshot } = parsed;
+	const agent = Agent(rawAgent);
+	const host: CollabHostSnapshot = {
+		...snapshot,
+		busy: snapshot.busy ?? null,
+		background: snapshot.background ?? null,
+		...(agent instanceof type.errors ? {} : { agent }),
+		...parseTodo(rawTodo),
+	};
 	if (inputKind === "approval" || inputKind === "ask" || inputKind === "dialog" || inputKind === null) {
 		host.inputKind = inputKind;
 	}
 	return host;
 }
 
+const IdleSnapshotShape = type({
+	"+": "delete",
+	instanceId: InstanceId,
+	pid: "number.integer > 0",
+	sessionId: "string",
+	sessionName: "string | null",
+	cwd: "string",
+	model: Model,
+	startedAt: "number",
+	busy: "boolean",
+	"todo?": "unknown",
+	"private?": "true",
+});
+
+function parseIdleSnapshot(raw: unknown): CollabIdleSnapshot | null {
+	const idle = IdleSnapshotShape(raw);
+	if (idle instanceof type.errors) return null;
+	const { todo: rawTodo, ...snapshot } = idle;
+	return { ...snapshot, ...parseTodo(rawTodo) };
+}
+
 function boundField(value: string): string {
 	return value.length > MAX_SNAPSHOT_FIELD_CHARS ? value.slice(0, MAX_SNAPSHOT_FIELD_CHARS) : value;
 }
 
+/** A failure message as sent on the wire: single line, bounded. */
+function boundMessage(message: string): string {
+	const line = message.replace(/\p{Cc}+/gu, " ").trim();
+	return line.length > MAX_ERROR_MESSAGE_CHARS ? line.slice(0, MAX_ERROR_MESSAGE_CHARS) : line;
+}
+
 /** The snapshot as sent on the wire: every free-form string bounded to {@link MAX_SNAPSHOT_FIELD_CHARS}. */
-function boundSnapshot(snapshot: CollabHostSnapshot): CollabHostSnapshot {
+function boundSnapshot<T extends Pick<CollabHostSnapshot, "sessionId" | "sessionName" | "cwd" | "model" | "agent">>(
+	snapshot: T,
+): T {
 	return {
 		...snapshot,
 		sessionId: boundField(snapshot.sessionId),
@@ -259,23 +496,30 @@ function boundSnapshot(snapshot: CollabHostSnapshot): CollabHostSnapshot {
 		model: snapshot.model
 			? { provider: boundField(snapshot.model.provider), id: boundField(snapshot.model.id) }
 			: null,
+		...(snapshot.agent
+			? { agent: { id: boundField(snapshot.agent.id), name: boundField(snapshot.agent.name) } }
+			: {}),
 	};
 }
+
+/** Answers one authenticated, version-matched request; `v` is added to the payload when it is sent. */
+type RequestDispatch = (request: Record<string, unknown>) => object | Promise<object>;
 
 /** One request per connection: authenticate, dispatch the op, respond, close. */
 function handleConnection(
 	connection: IpcConnection,
 	token: string,
-	source: CollabHostRegistrySource,
+	version: number,
+	dispatch: RequestDispatch,
 	onClose: () => void,
 ): void {
 	let handled = false;
 	const respond = (payload: object): void => {
 		handled = true;
-		connection.send(JSON.stringify(payload));
+		connection.send(JSON.stringify({ ...payload, v: version }));
 		connection.end();
 	};
-	const fail = (error: string): void => respond({ ok: false, v: COLLAB_REGISTRY_VERSION, error });
+	const fail = (error: string): void => respond({ ok: false, error });
 	// Oversized requests never arrive: the `maxFrameBytes` cap closes the connection natively.
 	connection.start(line => {
 		if (handled) return;
@@ -290,58 +534,77 @@ function handleConnection(
 			fail("malformed_request");
 			return;
 		}
-		const { v, token: presented, op, access, generation } = request as Record<string, unknown>;
-		if (v !== COLLAB_REGISTRY_VERSION) {
+		const fields = request as Record<string, unknown>;
+		if (fields.v !== version) {
 			fail("unsupported_protocol");
 			return;
 		}
-		if (!tokenMatches(token, presented)) {
+		if (!tokenMatches(token, fields.token)) {
 			fail("authentication_failed");
 			return;
 		}
+		// An op may take a while (starting a room); ignore anything else on the connection meanwhile.
+		handled = true;
+		Promise.resolve()
+			.then(() => dispatch(fields))
+			.then(respond, () => fail("operation_failed"));
+	}, onClose);
+}
+
+function hostDispatch(source: CollabHostRegistrySource): RequestDispatch {
+	return request => {
+		const { op, access, generation } = request;
 		let snapshot: CollabHostSnapshot;
 		try {
 			snapshot = source.snapshot();
 		} catch {
 			// Never let source errors (or URLs) leak into the wire error.
-			fail("snapshot_unavailable");
-			return;
+			return { ok: false, error: "snapshot_unavailable" };
 		}
-		if (op === "snapshot") {
-			respond({ ok: true, v: COLLAB_REGISTRY_VERSION, snapshot: boundSnapshot(snapshot) });
-			return;
-		}
-		if (op !== "link") {
-			fail("invalid_operation");
-			return;
-		}
-		if (!Access.allows(access)) {
-			fail("invalid_access");
-			return;
-		}
+		if (op === "snapshot") return { ok: true, snapshot: boundSnapshot(snapshot) };
+		if (op !== "link") return { ok: false, error: "invalid_operation" };
+		if (!Access.allows(access)) return { ok: false, error: "invalid_access" };
 		// A capability is bound to the exact generation the caller listed: a room
 		// that rotated underneath a stale card must not hand out its successor.
-		if (generation !== snapshot.generation) {
-			fail("stale_generation");
-			return;
-		}
-		if (access === "control" && snapshot.access !== "control") {
-			fail("access_unavailable");
-			return;
-		}
+		if (generation !== snapshot.generation) return { ok: false, error: "stale_generation" };
+		if (access === "control" && snapshot.access !== "control") return { ok: false, error: "access_unavailable" };
 		let url: string | null;
 		try {
 			url = source.link(access);
 		} catch {
-			fail("snapshot_unavailable");
-			return;
+			return { ok: false, error: "snapshot_unavailable" };
 		}
-		if (!url) {
-			fail("access_unavailable");
-			return;
+		if (!url) return { ok: false, error: "access_unavailable" };
+		return { ok: true, url };
+	};
+}
+
+function idleDispatch(source: CollabIdleRegistrySource): RequestDispatch {
+	return async request => {
+		const { op, access } = request;
+		if (op === "snapshot") {
+			try {
+				return { ok: true, snapshot: boundSnapshot(source.snapshot()) };
+			} catch {
+				return { ok: false, error: "snapshot_unavailable" };
+			}
 		}
-		respond({ ok: true, v: COLLAB_REGISTRY_VERSION, url });
-	}, onClose);
+		if (op !== "start") return { ok: false, error: "invalid_operation" };
+		if (!Access.allows(access)) return { ok: false, error: "invalid_access" };
+		try {
+			const started = await source.start(access);
+			return { ok: true, generation: started.generation, access: started.access, url: started.url };
+		} catch (err) {
+			// The caller is the same OS user on an owner-only socket; a reason is
+			// what lets `omp collab start` explain a failure. Messages never carry links.
+			if (err instanceof CollabLinkError) return { ok: false, error: err.code, message: boundMessage(err.message) };
+			return {
+				ok: false,
+				error: "start_failed",
+				message: boundMessage(err instanceof Error ? err.message : String(err)),
+			};
+		}
+	};
 }
 
 /**
@@ -395,6 +658,12 @@ function removeFilesSync(files: string[]): void {
 	}
 }
 
+/** Metadata flavour of one publication: its version and (for idle entries) kind tag. */
+interface EntryProtocol {
+	version: number;
+	kind?: "idle";
+}
+
 /**
  * Publish a live Collab host to the local registry.
  *
@@ -404,9 +673,31 @@ function removeFilesSync(files: string[]): void {
  * exit hook removes the on-disk state for normal shutdown, and the OS closing
  * the endpoint covers crashes.
  */
-export async function publishCollabHost(
+export function publishCollabHost(
 	source: CollabHostRegistrySource,
 	options?: CollabPublishOptions,
+): Promise<CollabHostPublication> {
+	return publishEntry(options, { version: COLLAB_REGISTRY_VERSION }, hostDispatch(source));
+}
+
+/**
+ * Publish an idle (not hosting) interactive process, so `omp collab list`
+ * reports it under `idle` and `omp collab start` can make it host. Same
+ * artifacts and lifecycle as {@link publishCollabHost}; the entry stays
+ * published for the life of the process and its `source` reports itself
+ * unavailable while the process cannot be started.
+ */
+export function publishCollabIdle(
+	source: CollabIdleRegistrySource,
+	options?: CollabPublishOptions,
+): Promise<CollabHostPublication> {
+	return publishEntry(options, { version: COLLAB_IDLE_REGISTRY_VERSION, kind: "idle" }, idleDispatch(source));
+}
+
+async function publishEntry(
+	options: CollabPublishOptions | undefined,
+	protocol: EntryProtocol,
+	dispatch: RequestDispatch,
 ): Promise<CollabHostPublication> {
 	const dir = options?.dir ?? collabHostsRuntimeDir();
 	await ensurePrivateDir(dir);
@@ -430,12 +721,13 @@ export async function publishCollabHost(
 		{ framing: "lines", maxFrameBytes: MAX_REQUEST_BYTES },
 		connection => {
 			liveConnections.add(connection);
-			handleConnection(connection, token, source, () => liveConnections.delete(connection));
+			handleConnection(connection, token, protocol.version, dispatch, () => liveConnections.delete(connection));
 		},
 	);
 	try {
 		const meta: DiscoveryMetadata = {
-			version: COLLAB_REGISTRY_VERSION,
+			version: protocol.version,
+			kind: protocol.kind,
 			instanceId,
 			pid: process.pid,
 			endpoint,
@@ -489,7 +781,10 @@ export async function publishCollabHost(
 	};
 }
 
-type QueryResult<T> = { status: "ok"; value: T } | { status: "dead" } | { status: "skip"; error?: string };
+type QueryResult<T> =
+	| { status: "ok"; value: T }
+	| { status: "dead" }
+	| { status: "skip"; error?: string; message?: string };
 
 /** Query one endpoint: connect, authenticate, send one request, read one bounded response line. */
 function query(meta: DiscoveryMetadata, request: object, timeoutMs: number): Promise<QueryResult<unknown>> {
@@ -516,11 +811,15 @@ function query(meta: DiscoveryMetadata, request: object, timeoutMs: number): Pro
 			finish({ status: "skip" });
 			return;
 		}
-		const { ok, error } = response as Record<string, unknown>;
+		const { ok, error, message } = response as Record<string, unknown>;
 		if (ok !== true) {
 			// Authentication failure or structured error: an unrelated endpoint
 			// cannot satisfy stale metadata without the matching token.
-			finish({ status: "skip", error: typeof error === "string" ? error : undefined });
+			finish({
+				status: "skip",
+				error: typeof error === "string" ? error : undefined,
+				message: typeof message === "string" ? message : undefined,
+			});
 			return;
 		}
 		finish({ status: "ok", value: response });
@@ -534,7 +833,7 @@ function query(meta: DiscoveryMetadata, request: object, timeoutMs: number): Pro
 			}
 			connection = conn;
 			conn.start(onLine, () => finish({ status: "skip" }));
-			conn.send(JSON.stringify({ v: COLLAB_REGISTRY_VERSION, token: meta.token, ...request }));
+			conn.send(JSON.stringify({ v: meta.version, token: meta.token, ...request }));
 		},
 		(err: unknown) => {
 			// Endpoints die with their host process: a refused or missing socket
@@ -547,10 +846,14 @@ function query(meta: DiscoveryMetadata, request: object, timeoutMs: number): Pro
 	return promise;
 }
 
-async function querySnapshot(meta: DiscoveryMetadata, timeoutMs: number): Promise<QueryResult<CollabHostSnapshot>> {
+async function querySnapshot<T>(
+	meta: DiscoveryMetadata,
+	timeoutMs: number,
+	parse: (raw: unknown) => T | null,
+): Promise<QueryResult<T>> {
 	const result = await query(meta, { op: "snapshot" }, timeoutMs);
 	if (result.status !== "ok") return result;
-	const snapshot = parseSnapshot((result.value as Record<string, unknown>).snapshot);
+	const snapshot = parse((result.value as Record<string, unknown>).snapshot);
 	return snapshot ? { status: "ok", value: snapshot } : { status: "skip" };
 }
 
@@ -586,12 +889,35 @@ async function pruneEntry(dir: string, name: string, meta: DiscoveryMetadata | n
 	}
 }
 
-interface LiveEntry {
+type EntryKind = "host" | "idle";
+
+interface LiveHost {
+	kind: "host";
 	meta: DiscoveryMetadata;
 	snapshot: CollabHostSnapshot;
 }
 
-async function listEntry(dir: string, name: string, timeoutMs: number): Promise<LiveEntry | null> {
+interface LiveIdle {
+	kind: "idle";
+	meta: DiscoveryMetadata;
+	snapshot: CollabIdleSnapshot;
+}
+
+type LiveEntry = LiveHost | LiveIdle;
+
+/** Which published flavour `meta` is; `null` for a version or kind this omp does not know. */
+function entryKind(meta: DiscoveryMetadata): EntryKind | null {
+	if (meta.version === COLLAB_REGISTRY_VERSION) return "host";
+	if (meta.version === COLLAB_IDLE_REGISTRY_VERSION && meta.kind === "idle") return "idle";
+	return null;
+}
+
+async function listEntry(
+	dir: string,
+	name: string,
+	timeoutMs: number,
+	wanted: Record<EntryKind, boolean>,
+): Promise<LiveEntry | null> {
 	let text: string;
 	try {
 		text = await Bun.file(path.join(dir, name)).text();
@@ -604,19 +930,34 @@ async function listEntry(dir: string, name: string, timeoutMs: number): Promise<
 		await pruneEntry(dir, name, null);
 		return null;
 	}
-	if (meta.version !== COLLAB_REGISTRY_VERSION) {
-		// A different omp version owns this entry. Never show it; prune only
-		// once the owning process is gone so newer versions keep their state.
+	const kind = entryKind(meta);
+	// A version this omp does not know, or a flavour the caller did not ask
+	// for, is never queried or shown. Prune it only once the owning process is
+	// gone, so newer versions and the other flavour's listers keep live state.
+	if (!kind || !wanted[kind]) {
 		if (!pidAlive(meta.pid)) await pruneEntry(dir, name, meta);
 		return null;
 	}
-	const result = await querySnapshot(meta, timeoutMs);
-	if (result.status === "ok") return { meta, snapshot: result.value };
+	const result = await querySnapshot<LiveEntry>(meta, timeoutMs, raw => {
+		const snapshot = kind === "host" ? parseSnapshot(raw) : parseIdleSnapshot(raw);
+		return snapshot && ({ kind, meta, snapshot } as LiveEntry);
+	});
+	if (result.status === "ok") return result.value;
 	if (result.status === "dead") await pruneEntry(dir, name, meta);
 	return null;
 }
 
-async function listLiveEntries(options?: CollabListOptions): Promise<LiveEntry[]> {
+function compareSnapshots(
+	a: { startedAt: number; pid: number; instanceId: string },
+	b: { startedAt: number; pid: number; instanceId: string },
+): number {
+	return a.startedAt - b.startedAt || a.pid - b.pid || a.instanceId.localeCompare(b.instanceId);
+}
+
+async function listLiveEntries(
+	options: CollabListOptions | undefined,
+	wanted: Record<EntryKind, boolean>,
+): Promise<{ hosts: LiveHost[]; idle: LiveIdle[] }> {
 	const dir = options?.dir ?? collabHostsRuntimeDir();
 	const timeoutMs = options?.timeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS;
 	let names: string[];
@@ -624,28 +965,29 @@ async function listLiveEntries(options?: CollabListOptions): Promise<LiveEntry[]
 		await assertPrivateDir(dir);
 		names = await fs.promises.readdir(dir);
 	} catch (err) {
-		if (isEnoent(err)) return [];
+		if (isEnoent(err)) return { hosts: [], idle: [] };
 		throw err;
 	}
 	const entries = names.filter(name => name.endsWith(".json")).sort();
-	const live: LiveEntry[] = [];
+	const hosts: LiveHost[] = [];
+	const idle: LiveIdle[] = [];
 	// Bounded worker pool: LIST_CONCURRENCY entries in flight at once.
 	let next = 0;
 	const worker = async (): Promise<void> => {
 		while (next < entries.length) {
 			const name = entries[next++];
-			const entry = await listEntry(dir, name, timeoutMs);
-			if (entry) live.push(entry);
+			const entry = await listEntry(dir, name, timeoutMs, wanted);
+			if (entry?.kind === "host") hosts.push(entry);
+			else if (entry) idle.push(entry);
 		}
 	};
 	await Promise.all(Array.from({ length: Math.min(LIST_CONCURRENCY, entries.length) }, worker));
-	live.sort(
-		(a, b) =>
-			a.snapshot.startedAt - b.snapshot.startedAt ||
-			a.snapshot.pid - b.snapshot.pid ||
-			a.snapshot.instanceId.localeCompare(b.snapshot.instanceId),
-	);
-	return live;
+	hosts.sort((a, b) => compareSnapshots(a.snapshot, b.snapshot));
+	idle.sort((a, b) => compareSnapshots(a.snapshot, b.snapshot));
+	// A process that started hosting between the two queries answers both
+	// ways; it is hosting, not idle.
+	const hostingIds = new Set(hosts.map(host => host.snapshot.instanceId));
+	return { hosts, idle: idle.filter(entry => !hostingIds.has(entry.snapshot.instanceId)) };
 }
 
 /**
@@ -656,37 +998,54 @@ async function listLiveEntries(options?: CollabListOptions): Promise<LiveEntry[]
  * best-effort, and returns healthy hosts sorted by start time, PID, then
  * instance ID. Unreachable, unauthenticated, malformed, or version-mismatched
  * entries are omitted without failing the listing. The result carries no URLs.
+ * Idle entries are neither queried nor returned; see {@link listCollabSessions}.
  */
 export async function listCollabHosts(options?: CollabListOptions): Promise<CollabHostSnapshot[]> {
-	return (await listLiveEntries(options)).map(entry => entry.snapshot);
+	return (await listLiveEntries(options, { host: true, idle: false })).hosts.map(entry => entry.snapshot);
 }
 
 /**
- * Resolve one browser URL for the host selected by `selector` — an exact
- * instance ID, or a PID when no instance matches. The link request carries the
- * generation observed while listing, so a host that rotated rooms in between
- * answers `stale_generation` instead of leaking its successor's capability.
+ * List live hosts and, separately, interactive processes that are not
+ * hosting but can be started with {@link startCollabSession}. Same pruning,
+ * bounds, and ordering as {@link listCollabHosts}; no URLs.
  */
-export async function resolveCollabHostLink(
+export async function listCollabSessions(options?: CollabListOptions): Promise<CollabSessionListing> {
+	const { hosts, idle } = await listLiveEntries(options, { host: true, idle: true });
+	return { hosts: hosts.map(entry => entry.snapshot), idle: idle.map(entry => entry.snapshot) };
+}
+
+/** The entry named by `selector`: an exact instance ID, or a PID when no instance matches. */
+function selectEntry<T extends { snapshot: { instanceId: string; pid: number } }>(
+	entries: T[],
 	selector: string,
-	access: CollabAccess,
-	options?: CollabListOptions,
-): Promise<CollabResolvedLink> {
+	noun: string,
+): T {
 	const wanted = selector.trim();
-	const live = await listLiveEntries(options);
-	let matches = live.filter(entry => entry.snapshot.instanceId === wanted);
+	let matches = entries.filter(entry => entry.snapshot.instanceId === wanted);
 	if (matches.length === 0 && /^[1-9][0-9]*$/.test(wanted)) {
 		const pid = Number(wanted);
-		matches = live.filter(entry => entry.snapshot.pid === pid);
+		matches = entries.filter(entry => entry.snapshot.pid === pid);
 	}
 	if (matches.length === 0) {
-		throw new CollabLinkError("not_found", `no active Collab host matches ${wanted}`);
+		throw new CollabLinkError("not_found", `no active ${noun} matches ${wanted}`);
 	}
 	if (matches.length > 1) {
 		const ids = matches.map(entry => entry.snapshot.instanceId).join(", ");
-		throw new CollabLinkError("ambiguous", `${wanted} matches more than one Collab host; use an instance id: ${ids}`);
+		throw new CollabLinkError("ambiguous", `${wanted} matches more than one ${noun}; use an instance id: ${ids}`);
 	}
-	const [{ meta, snapshot }] = matches;
+	return matches[0];
+}
+
+/**
+ * Request one capability from a listed host. The request carries the
+ * generation observed while listing, so a host that rotated rooms in between
+ * answers `stale_generation` instead of leaking its successor's capability.
+ */
+async function requestHostLink(
+	{ meta, snapshot }: LiveHost,
+	access: CollabAccess,
+	options: CollabListOptions | undefined,
+): Promise<CollabResolvedLink> {
 	// No local access precheck: the host decides, and it checks the generation
 	// before the access level, so a room that rotated underneath the listing
 	// reports `stale_generation` rather than a verdict about its predecessor.
@@ -712,7 +1071,7 @@ export async function resolveCollabHostLink(
 		// Every room generation has its own endpoint, so a host that rotated
 		// since the listing is simply gone from this one rather than answering
 		// `stale_generation` itself. Look the instance up again before giving up.
-		const rotated = (await listLiveEntries(options)).some(
+		const rotated = (await listLiveEntries(options, { host: true, idle: false })).hosts.some(
 			entry => entry.snapshot.instanceId === snapshot.instanceId && entry.snapshot.generation > snapshot.generation,
 		);
 		if (rotated) {
@@ -723,4 +1082,61 @@ export async function resolveCollabHostLink(
 		}
 	}
 	throw new CollabLinkError("unreachable", `host ${snapshot.instanceId} did not answer the link request`);
+}
+
+/**
+ * Resolve one browser URL for the host selected by `selector` — an exact
+ * instance ID, or a PID when no instance matches.
+ */
+export async function resolveCollabHostLink(
+	selector: string,
+	access: CollabAccess,
+	options?: CollabListOptions,
+): Promise<CollabResolvedLink> {
+	const { hosts } = await listLiveEntries(options, { host: true, idle: false });
+	return requestHostLink(selectEntry(hosts, selector, "Collab host"), access, options);
+}
+
+/**
+ * Make the process selected by `selector` (instance ID, or PID when no
+ * instance matches) host and return the link for `access`. An idle process
+ * starts a room exactly as `/collab` would and answers once it is open and
+ * published; a process already hosting just hands out its existing link.
+ */
+export async function startCollabSession(
+	selector: string,
+	access: CollabAccess,
+	options?: CollabRemoteStartOptions,
+): Promise<CollabResolvedLink> {
+	const { hosts, idle } = await listLiveEntries(options, { host: true, idle: true });
+	const entry = selectEntry<LiveEntry>([...hosts, ...idle], selector, "omp session");
+	if (entry.kind === "host") return requestHostLink(entry, access, options);
+	const { instanceId } = entry.snapshot;
+	const result = await query(entry.meta, { op: "start", access }, options?.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS);
+	if (result.status === "ok") {
+		const { url, generation } = result.value as Record<string, unknown>;
+		if (typeof url === "string" && url.length > 0 && typeof generation === "number" && Number.isInteger(generation)) {
+			return { instanceId, generation, access, url };
+		}
+		throw new CollabLinkError("unreachable", `session ${instanceId} returned an invalid start response`);
+	}
+	if (result.status === "skip" && result.error) {
+		const detail = result.message ? `: ${boundMessage(result.message)}` : "";
+		if (result.error === "not_startable") {
+			throw new CollabLinkError("not_startable", `session ${instanceId} cannot start hosting${detail}`);
+		}
+		if (result.error === "access_unavailable") {
+			throw new CollabLinkError(
+				"access_unavailable",
+				`session ${instanceId} cannot grant ${access} access${detail}`,
+			);
+		}
+		if (result.error === "start_failed") {
+			throw new CollabLinkError("start_failed", `session ${instanceId} failed to start hosting${detail}`);
+		}
+	}
+	throw new CollabLinkError(
+		"unreachable",
+		`session ${instanceId} did not answer the start request; run omp collab list to see whether it started`,
+	);
 }

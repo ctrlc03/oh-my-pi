@@ -18,6 +18,30 @@ export const cfgCollabRelayUrl = register({
 	},
 });
 
+export const cfgCollabLocalRelayUrl = register({
+	id: "collab.localRelayUrl",
+	type: "string",
+	default: "",
+	ui: {
+		tab: "interaction",
+		group: "Collab",
+		label: "Local Relay URL",
+		description:
+			"Also serve each /collab room on a relay on this computer (ws://127.0.0.1:<port>) so the web app here connects over loopback; guests elsewhere keep using collab.relayUrl. Empty = off",
+	},
+});
+
+/**
+ * Written by the companion into the overlays it generates, never edited by hand (no settings-panel
+ * entry): the companion's endpoint file `{ pid, port, app }`. A host whose local relay stays
+ * unreachable follows it to the companion's current port.
+ */
+export const cfgCollabLocalRelayEndpointFile = register({
+	id: "collab.localRelayEndpointFile",
+	type: "string",
+	default: "",
+});
+
 export const cfgCollabWebUrl = register({
 	id: "collab.webUrl",
 	type: "string",
@@ -67,5 +91,18 @@ export const cfgCollabAutoStart = register({
 				description: "Auto-host; the registry hands out control links that can prompt the session",
 			},
 		],
+	},
+});
+
+export const cfgCollabGuestsCanSaveApprovals = register({
+	id: "collab.guestsCanSaveApprovals",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "interaction",
+		group: "Collab",
+		label: "Guests Can Save Approvals",
+		description:
+			"Let collab guests with control access pick 'Always allow (this project)' or 'Deny always' on a tool approval prompt, which saves a project rule in the user's agent directory. Off: a guest's project choice approves or denies that one call and saves nothing. Session-scoped choices are always honored",
 	},
 });

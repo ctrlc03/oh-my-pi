@@ -382,6 +382,35 @@ describe("collab host dialog vs teardown (#4049 follow-up)", () => {
 		guest.send({ t: "ui-response", reqId: request.reqId, value: "unavailable" });
 		expect(await pending).toEqual({ kind: "answered", value: "unavailable" });
 	});
+
+	it("sends the approval choices to the guest and reports that the guest answered", async () => {
+		const ctx = hostContext();
+		const host = await startHost(ctx);
+		const controller = new StubDialogController(ctx);
+		const guest = await joinRawGuest(host.link);
+		const welcome = await guest.expect("welcome");
+		expect(welcome.features).toContain("approval-grants");
+		const approval = {
+			tool: "bash",
+			rule: "bash: bun test *",
+			guestProject: false,
+			choices: [
+				{ label: "Allow once", kind: "once" as const },
+				{ label: "Deny", kind: "deny" as const },
+			],
+		};
+		const answeredBy: string[] = [];
+		const result = controller.showCollabAwareSelector("Allow tool: bash", ["Allow once", "Deny"], {
+			approval,
+			onAnswer: source => answeredBy.push(source),
+		});
+		const { request } = await guest.expect("ui-request");
+		if (request.kind !== "select") throw new Error("expected a select ui-request");
+		expect(request.approval).toEqual(approval);
+		guest.send({ t: "ui-response", reqId: request.reqId, value: "Allow once" });
+		expect(await result).toBe("Allow once");
+		expect(answeredBy).toEqual(["remote"]);
+	});
 });
 
 // ── Ask and form dialogs mirrored to a guest ────────────────────────────────

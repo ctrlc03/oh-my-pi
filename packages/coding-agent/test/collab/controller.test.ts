@@ -19,7 +19,7 @@ import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
 import { CollabController } from "@oh-my-pi/pi-coding-agent/collab/controller";
 import { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
 import { CollabHost, CollabHostStoppedError } from "@oh-my-pi/pi-coding-agent/collab/host";
-import { COLLAB_PROTO, type CollabFrame } from "@oh-my-pi/pi-coding-agent/collab/protocol";
+import { COLLAB_PROTO, type CollabFrame, parseCollabLink } from "@oh-my-pi/pi-coding-agent/collab/protocol";
 import * as registry from "@oh-my-pi/pi-coding-agent/collab/registry";
 import { CollabSocket } from "@oh-my-pi/pi-coding-agent/collab/relay-client";
 import { cfgCollabAutoStart } from "@oh-my-pi/pi-coding-agent/collab/settings";
@@ -85,13 +85,16 @@ interface ControllerContextState {
 }
 
 /** Minimal InteractiveModeContext for a controller: settings, a mutable session identity, and observable seams. */
-function makeControllerContext(over: { autoStart?: "off" | "view" | "control"; relayUrl?: string } = {}) {
+function makeControllerContext(
+	over: { autoStart?: "off" | "view" | "control"; relayUrl?: string; localRelayUrl?: string } = {},
+) {
 	const state: ControllerContextState = {
 		sessionId: `sess-${crypto.randomUUID()}`,
 		settings: Settings.isolated({
 			"collab.autoStart": over.autoStart ?? "off",
 			"collab.relayUrl": over.relayUrl ?? RELAY_URL,
 			"collab.webUrl": WEB_URL,
+			"collab.localRelayUrl": over.localRelayUrl ?? "",
 		}),
 		showStatus: [],
 		firstStatus: Promise.withResolvers(),
@@ -113,6 +116,7 @@ function makeControllerContext(over: { autoStart?: "off" | "view" | "control"; r
 			},
 		},
 		session: {
+			getTodoPhases: () => [],
 			get isSessionTransitioning() {
 				return state.transition !== undefined;
 			},
@@ -817,6 +821,25 @@ describe("CollabController", () => {
 		expect(ctx.collabHost).toBeUndefined();
 		expect(publishSpy).toHaveBeenCalledTimes(2);
 		expect(await hosts()).toEqual([]);
+	});
+
+	it("serves a room on collab.localRelayUrl for registry consumers only, and ignores an unusable value", async () => {
+		const withLocal = makeControllerContext({ autoStart: "off", localRelayUrl: "ws://127.0.0.1:7467" });
+		controller = new CollabController(withLocal.ctx);
+		const host = await controller.start({ access: "control" });
+		const registryLink = parseCollabLink(host.registryLink("control"));
+		if ("error" in registryLink) throw new Error(registryLink.error);
+		expect(registryLink.localWsUrl).toStartWith("ws://127.0.0.1:7467/r/");
+		expect(host.webLink).not.toContain("127.0.0.1");
+		await controller.shutdown("done");
+
+		for (const localRelayUrl of ["ws://evil.example.com:7467", "not a url", RELAY_URL]) {
+			const unusable = makeControllerContext({ autoStart: "off", localRelayUrl });
+			controller = new CollabController(unusable.ctx);
+			const plain = await controller.start({ access: "control" });
+			expect(plain.registryLink("control")).toBe(plain.webLink);
+			await controller.shutdown("done");
+		}
 	});
 
 	it("caps registry access at view for auto-start view until control is requested", async () => {

@@ -17,6 +17,8 @@ import {
 	rewriteEnvelopePeer,
 	unpackEnvelope,
 } from "@oh-my-pi/pi-coding-agent/collab/protocol";
+import { ZIP_MARKER, ZIP_MIN_BYTES } from "@oh-my-pi/pi-wire";
+import * as web from "../../../collab-web/src/lib/codec";
 
 describe("collab crypto", () => {
 	it("round-trips a frame through seal/open and rejects tampering or a different key", async () => {
@@ -27,6 +29,43 @@ describe("collab crypto", () => {
 		await expect(open(await importRoomKey(generateRoomKey()), sealed)).rejects.toThrow();
 		sealed[sealed.length - 1]! ^= 0xff;
 		await expect(open(key, sealed)).rejects.toThrow();
+	});
+});
+
+describe("collab compressed seal", () => {
+	const BIG: CollabFrame = { t: "transcript", reqId: 1, text: "line of log output\n".repeat(400), newSize: 7600 };
+	const SMALL: CollabFrame = { t: "transcript", reqId: 1, text: "short", newSize: 5 };
+
+	/** First plaintext byte of a sealed frame: `{` for plain JSON, ZIP_MARKER for compressed. */
+	async function firstByte(key: CryptoKey, sealed: Uint8Array): Promise<number> {
+		const iv = sealed.slice(0, 12);
+		const plaintext = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, sealed.slice(12)));
+		return plaintext[0]!;
+	}
+
+	it("compresses a large frame on request and opens it back to the same frame", async () => {
+		const key = await importRoomKey(generateRoomKey());
+		const plain = await seal(key, BIG);
+		const zipped = await seal(key, BIG, true);
+		expect(await firstByte(key, plain)).toBe("{".charCodeAt(0));
+		expect(await firstByte(key, zipped)).toBe(ZIP_MARKER);
+		expect(zipped.byteLength).toBeLessThan(plain.byteLength / 10);
+		expect(await open(key, zipped)).toEqual(BIG);
+	});
+
+	it("leaves a frame under the size floor plain even when asked to compress", async () => {
+		const key = await importRoomKey(generateRoomKey());
+		expect(JSON.stringify(SMALL).length).toBeLessThan(ZIP_MIN_BYTES);
+		expect(await firstByte(key, await seal(key, SMALL, true))).toBe("{".charCodeAt(0));
+	});
+
+	it("interoperates with the web codec in both directions", async () => {
+		const raw = generateRoomKey();
+		const key = await importRoomKey(raw);
+		const webKey = await web.importRoomKey(raw);
+		expect(await web.open<CollabFrame>(webKey, await seal(key, BIG, true))).toEqual(BIG);
+		expect(await open(key, await web.seal(webKey, BIG, true))).toEqual(BIG);
+		expect(await open(key, await web.seal(webKey, BIG))).toEqual(BIG);
 	});
 });
 
@@ -132,6 +171,31 @@ describe("collab link format", () => {
 		const webLink = formatCollabWebLink(relay, roomId, key, undefined, webUrl);
 		expect(webLink.startsWith(prefix)).toBe(true);
 		expect(parsed(webLink).wsUrl).toBe(`${relay}/r/${roomId}`);
+	});
+
+	it("carries a loopback local relay through full and web links, with the write token intact", () => {
+		const token = generateWriteToken();
+		for (const link of [
+			formatCollabLink(DEFAULT_RELAY_URL, roomId, key, token, "ws://127.0.0.1:7467"),
+			formatCollabWebLink(DEFAULT_RELAY_URL, roomId, key, token, undefined, "ws://127.0.0.1:7467"),
+		]) {
+			const parsed = parseCollabLink(link);
+			if ("error" in parsed) throw new Error(parsed.error);
+			expect(parsed.wsUrl).toBe(`${DEFAULT_RELAY_URL}/r/${roomId}`);
+			expect(parsed.localWsUrl).toBe(`ws://127.0.0.1:7467/r/${roomId}`);
+			expect(Buffer.from(parsed.writeToken ?? new Uint8Array())).toEqual(Buffer.from(token));
+		}
+	});
+
+	it("drops a non-loopback local relay from a link and refuses to write one", () => {
+		const forged = formatCollabLink(DEFAULT_RELAY_URL, roomId, key, undefined, "ws://127.0.0.1:7467").replace(
+			"127.0.0.1:7467",
+			"evil.example.com:7467",
+		);
+		const parsed = parseCollabLink(forged);
+		if ("error" in parsed) throw new Error(parsed.error);
+		expect(parsed.localWsUrl).toBeUndefined();
+		expect(() => formatCollabLink(DEFAULT_RELAY_URL, roomId, key, undefined, "ws://evil.example.com:7467")).toThrow();
 	});
 
 	it.each([

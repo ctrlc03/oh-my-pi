@@ -25,36 +25,41 @@ interface Progress {
 
 async function busyHost() {
 	const probe = instrumentRelay(installInMemoryRelay(), { throttle: true });
-	const fixture = hostFixture(makeSnapshot());
+	const snapshot = makeSnapshot();
+	const fixture = hostFixture(snapshot);
 	const bus = new EventBus();
 	fixture.ctx.eventBus = bus;
 	const { frames } = (await startHost(fixture.ctx)).join("slow");
 	const busFrames = (channel: string) =>
 		frames.flatMap(frame => (frame.t === "bus" && frame.channel === channel ? [frame.data as Progress] : []));
-	return { ...fixture, bus, frames, busFrames, hostWs: probe.hostSocket() };
+	const leaf = snapshot.entries.at(-1)?.id ?? null;
+	return { ...fixture, bus, frames, busFrames, leaf, hostWs: probe.hostSocket() };
 }
 
 const isFinal = (frame: CollabFrame) => frame.t === "snapshot-chunk" && frame.final;
 
 it("keeps a slow guest joined through a flood of subagent progress, with each subagent's newest progress", async () => {
-	const { seen, bus, append, frames, busFrames, hostWs } = await busyHost();
+	const { seen, bus, append, leaf, frames, busFrames, hostWs } = await busyHost();
 	// The welcome and the first chunk leave; the uplink is then full.
 	await waitFor(() => frames.some(frame => frame.t === "snapshot-chunk"), "first chunk never arrived");
 	expect(frames.some(isFinal)).toBe(false);
 
 	// eval `agent()`-style spawns: all index 0 with no parent call, told apart by id.
+	// Appended entries extend the active leaf like real journal entries: the host replicates only that path.
+	let parent = leaf;
 	for (let i = 0; i < FLOOD; i++) {
 		bus.emit(TASK_SUBAGENT_PROGRESS_CHANNEL, { index: 0, progress: { id: `agent-${i % SUBAGENTS}`, toolCount: i } });
 		if (i % 500 === 0) {
 			append({
 				type: "custom_message",
 				id: `during-${i}`,
-				parentId: null,
+				parentId: parent,
 				timestamp: "2026-11-01T00:00:00Z",
 				customType: "note",
 				content: "",
 				display: true,
 			} satisfies SessionEntry);
+			parent = `during-${i}`;
 		}
 	}
 	expect(collabEnded(seen)).toEqual([]);

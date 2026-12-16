@@ -54,6 +54,9 @@ export function makeHostContext(snapshot: Snapshot, seen: HostObservations): Int
 		sessionManager: {
 			getSessionId: () => snapshot.header.id,
 			getCwd: () => snapshot.header.cwd,
+			// The host follows a replicated entry's parent links through the session's own tree; entries
+			// appended after the snapshot are unknown here, which the host reads as "no such entry".
+			getEntry: (id: string) => snapshot.entries.find(entry => entry.id === id),
 			// SessionManager deep-clones per call, and the host mutates what it gets
 			// (image stripping) and retains it behind a lazy batch. Sharing one object
 			// would hide both.
@@ -62,10 +65,13 @@ export function makeHostContext(snapshot: Snapshot, seen: HostObservations): Int
 		},
 		session: {
 			isStreaming: false,
+			getTodoPhases: () => [],
 			queuedMessageCount: 0,
 			sessionName: "queue",
 			model: undefined,
 			thinkingLevel: undefined,
+			getAvailableEffortSelectors: () => [],
+			getQueuedMessages: () => ({ steering: [], followUp: [] }),
 			subscribe: (listener: (event: unknown) => void) => {
 				listeners.push(listener);
 				return () => {

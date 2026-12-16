@@ -236,3 +236,48 @@ describe("collab host → guest: entries linked past entries guests never receiv
 		expect(contextView(session.messages)).toEqual([{ role: "user", content: "under the cycle" }]);
 	});
 });
+
+describe("collab guest follows host branch changes", () => {
+	it("drops the abandoned branch from its model context when the host rewinds, and builds on the new one", async () => {
+		const {
+			manager: hostManager,
+			ids: [, keptId],
+		} = seeded("first", "reply", "second", "reply");
+		const session = await joinedGuest(hostManager);
+		await until(() => session.messages.length === 4, "snapshot never replicated");
+
+		// Rewind to before "second": the guest keeps through the first reply and drops the rest.
+		hostManager.branch(keptId);
+		await until(() => session.messages.length === 2, "rewind never applied");
+
+		// The next prompt is a sibling of the abandoned one and extends the guest's new leaf.
+		const lastId = hostManager.appendMessage({ role: "user", content: "second, reworded", timestamp: 0 });
+		expect(await expectHostContext(session, hostManager, lastId)).toEqual(["user", "assistant", "user"]);
+		expect(session.sessionManager.getBranch().map(entry => entry.id)).toEqual(
+			hostManager.getBranch().map(entry => entry.id),
+		);
+	});
+});
+
+describe("collab guest follows host /clear", () => {
+	it("empties its model context at the boundary, builds on it, and gets the earlier turns back when the host rewinds before it", async () => {
+		const {
+			manager: hostManager,
+			ids: [, keptId],
+		} = seeded("first", "reply");
+		const session = await joinedGuest(hostManager);
+		await until(() => session.messages.length === 2, "snapshot never replicated");
+
+		hostManager.appendResetBoundary();
+		await until(() => session.messages.length === 0, "boundary never applied");
+
+		hostManager.appendMessage({ role: "user", content: "fresh start", timestamp: 0 });
+		await until(() => session.messages.length === 1, "fresh start never applied");
+		expect(session.messages[0]).toMatchObject({ role: "user", content: "fresh start" });
+
+		// Rewinding to before the boundary drops it with the rest of that branch.
+		hostManager.branch(keptId);
+		await until(() => session.messages.length === 2, "rewind never applied");
+		expect(session.sessionManager.getBranch().map(entry => entry.type)).toEqual(["message", "message"]);
+	});
+});

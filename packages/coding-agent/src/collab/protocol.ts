@@ -10,17 +10,30 @@
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import type {
 	BusChannel,
+	CollabCommand,
+	CollabFeature,
+	ContextItemRow,
 	CollabUiRequest,
+	InspectRow,
 	GuestFrame,
 	Participant,
+	PromptMention,
+	RequestPreview,
+	RewindFilesPlan,
 	TranscriptFileIdentity,
 	AgentSnapshot as WireAgentSnapshot,
+	WireLimitWindow,
+	WireModel,
+	WireProfile,
+	SessionReceipts,
+	TurnDiffFile,
 } from "@oh-my-pi/pi-wire";
 import {
 	DEFAULT_RELAY_URL,
 	ENVELOPE_HEADER_LENGTH,
 	formatCollabLink,
 	isLocalRelayHostname,
+	normalizeLocalRelayUrl,
 	normalizeRelayOrigin,
 	ROOM_ID_BYTES,
 } from "@oh-my-pi/pi-wire";
@@ -49,7 +62,7 @@ export {
 	rewriteEnvelopePeer,
 	unpackEnvelope,
 } from "@oh-my-pi/pi-wire";
-export { DEFAULT_RELAY_URL, ENVELOPE_HEADER_LENGTH, ROOM_ID_BYTES };
+export { DEFAULT_RELAY_URL, ENVELOPE_HEADER_LENGTH, normalizeLocalRelayUrl, ROOM_ID_BYTES };
 
 export type CollabParticipant = Participant;
 export type AgentSnapshot = WireAgentSnapshot;
@@ -64,7 +77,17 @@ export type { CollabSessionState };
 export type CollabFrame =
 	// guest -> host (every guest frame but prompt is taken verbatim from the wire grammar)
 	| Exclude<GuestFrame, { t: "prompt" }>
-	| { t: "prompt"; text: string; images?: ImageContent[]; followUp?: true }
+	// `followUp` is the upstream spelling of `deliver: "follow-up"`; the host honors either.
+	| {
+			t: "prompt";
+			text: string;
+			images?: ImageContent[];
+			deliver?: "follow-up";
+			followUp?: true;
+			model?: string;
+			thinking?: string;
+			mentions?: PromptMention[];
+	  }
 	// host -> guest
 	| {
 			t: "welcome";
@@ -81,6 +104,18 @@ export type CollabFrame =
 			entryCount: number;
 			/** True when this peer joined through a read-only (view) link. */
 			readOnly?: boolean;
+			/** Models a writer may switch to with `session-cmd`; sent to writers only, its presence signals support. */
+			models?: WireModel[];
+			/** Agent profiles a writer may switch to with `session-cmd` `profile`; sent to writers only, with the `profiles` feature. */
+			profiles?: WireProfile[];
+			/** Slash commands a writer may run; sent to writers only, with the `commands` feature. */
+			commands?: CollabCommand[];
+			/** True when the host honoured `hello.resume`: the snapshot chunks carry only the entries after `resume.entryId`. */
+			resumed?: boolean;
+			/** Set when the snapshot is only the newest turns of a session too large to send whole; see the wire grammar. */
+			truncated?: { omitted: number; firstOmittedId: string };
+			/** Optional host capabilities; absent on hosts that predate the field (none). */
+			features?: CollabFeature[];
 	  }
 	/**
 	 * Targeted snapshot fragment delivered after `welcome`. Splits a large
@@ -92,6 +127,8 @@ export type CollabFrame =
 	 */
 	| { t: "snapshot-chunk"; entries: SessionEntry[]; final: boolean }
 	| { t: "entry"; entry: SessionEntry }
+	/** Active path changed (rewind / tree navigation): guests keep their entries through `keep` (null = none), drop the rest, and append `entries`. */
+	| { t: "branch"; keep: string | null; entries: SessionEntry[] }
 	| { t: "event"; event: AgentSessionEvent }
 	| { t: "state"; state: CollabSessionState }
 	/** Mirrored EventBus traffic (task subagent lifecycle/progress channels only). */
@@ -99,12 +136,55 @@ export type CollabFrame =
 	/** Full agent-registry snapshot (debounced on registry change). */
 	| { t: "agents"; agents: AgentSnapshot[] }
 	| { t: "ui-request"; request: CollabUiRequest }
+	/** Targeted reply to `session-cmd` `rewind-preview`: what restoring the files before prompt `entryId` would change; `null` when it has no snapshot. */
+	| { t: "rewind-preview"; entryId: string; files: RewindFilesPlan | null }
+	/** Targeted reply once files were restored (`kind: "restore"`, with a rewind) or the restore was undone (`kind: "redo"`). */
+	| { t: "files-restored"; kind: "restore" | "redo"; plan: RewindFilesPlan; skipped: number; canRedo: boolean }
+	/** Targeted reply to `session-cmd` `undo` / `redo`; see the wire grammar. */
+	| {
+			t: "turn-undone";
+			kind: "undo" | "redo";
+			text?: string;
+			images?: ImageContent[];
+			staleText?: string;
+			files?: RewindFilesPlan;
+			skipped?: number;
+			filesUnavailable?: true;
+	  }
+	/** Targeted reply to `session-cmd` `context-items` / `context-prune`; see the wire grammar. */
+	| {
+			t: "context-items";
+			items: ContextItemRow[];
+			usedTokens: number;
+			contextWindow: number;
+			pruned?: { entries: number; tokensFreed: number };
+	  }
+	/** Targeted reply to `session-cmd` `turn-diff` / `session-diff`; see the wire grammar. */
+	| {
+			t: "turn-diff";
+			scope: "turn" | "session";
+			entryId: string | null;
+			files: TurnDiffFile[] | null;
+			spansTurns?: number;
+			omitted?: number;
+			reason?: string;
+	  }
+	/** Targeted reply to `session-cmd` `receipts`; see the wire grammar. */
+	| { t: "receipts"; receipts: SessionReceipts }
+	/** Reply to `session-cmd` `usage-limits`, and pushed to writers when the windows change; see the wire grammar. */
+	| { t: "usage-limits"; windows: WireLimitWindow[]; fetchedAt: number }
+	/** Targeted reply to `session-cmd` `inspect`: one row per model request of the active path; see the wire grammar. */
+	| { t: "inspect"; rows: InspectRow[]; total: number }
+	/** Targeted reply to `session-cmd` `preview-request`; see the wire grammar. */
+	| { t: "request-preview"; preview: RequestPreview }
 	| { t: "ui-request-end"; reqId: number }
 	/**
 	 * Targeted reply to fetch-transcript; `error` marks a terminal read failure that guests must surface without hot retrying.
 	 * `file`: the identity of the file read, absent on an error or a start-over.
 	 */
 	| { t: "transcript"; reqId: number; text: string; newSize: number; error?: string; file?: TranscriptFileIdentity }
+	/** Targeted reply to `fetch-history`: earlier active-path entries, oldest first; see the wire grammar. */
+	| { t: "history"; reqId: number; entries: SessionEntry[]; remaining: number; error?: string }
 	| { t: "bye"; reason: string }
 	/** `resync`: the host no longer counts this guest as joined; the guest should send `hello` again. */
 	| { t: "error"; message: string; resync?: true };
@@ -142,11 +222,15 @@ const EVENT_FRAME_HEAD = `{"t":"${EVENT_FIELDS.t}","${EVENT_FIELDS.event}":`;
 const SNAPSHOT_CHUNK_HEAD = `{"t":"${SNAPSHOT_CHUNK_FIELDS.t}","${SNAPSHOT_CHUNK_FIELDS.entries}":[`;
 const SNAPSHOT_CHUNK_FINAL = `],"${SNAPSHOT_CHUNK_FIELDS.final}":`;
 
+const BRANCH_FIELDS: FrameFields<"branch"> = { t: "branch", keep: "keep", entries: "entries" };
+const BRANCH_FRAME_HEAD = `{"t":"${BRANCH_FIELDS.t}","${BRANCH_FIELDS.keep}":`;
+
 /** The single construction point of {@link EncodedFrame}. */
 function encodedFrame(json: string): EncodedFrame {
 	return json as EncodedFrame;
 }
 
+/** Any `CollabFrame` as its JSON form, serialized once for a sender that fans it out to several sockets. */
 export function encodeFrame(frame: CollabFrame): EncodedFrame {
 	return encodedFrame(JSON.stringify(frame));
 }
@@ -164,6 +248,28 @@ export function encodeEventFrame(eventJson: string): EncodedFrame {
 /** `{ t: "snapshot-chunk", entries, final }` from each entry's JSON. */
 export function encodeSnapshotChunk(entryJsons: readonly string[], final: boolean): EncodedFrame {
 	return encodedFrame(`${SNAPSHOT_CHUNK_HEAD}${entryJsons.join(",")}${SNAPSHOT_CHUNK_FINAL}${final}}`);
+}
+
+/** `{ t: "branch", keep, entries }` from `keep` and each entry's JSON. */
+export function encodeBranchFrame(keep: string | null, entryJsons: readonly string[]): EncodedFrame {
+	return encodedFrame(
+		`${BRANCH_FRAME_HEAD}${JSON.stringify(keep)},"${BRANCH_FIELDS.entries}":[${entryJsons.join(",")}]}`,
+	);
+}
+
+const HISTORY_FIELDS: FrameFields<"history"> = {
+	t: "history",
+	reqId: "reqId",
+	entries: "entries",
+	remaining: "remaining",
+	error: "error",
+};
+
+/** A successful `{ t: "history", reqId, entries, remaining }` from each entry's JSON. */
+export function encodeHistoryFrame(reqId: number, entryJsons: readonly string[], remaining: number): EncodedFrame {
+	return encodedFrame(
+		`{"t":"${HISTORY_FIELDS.t}","${HISTORY_FIELDS.reqId}":${reqId},"${HISTORY_FIELDS.entries}":[${entryJsons.join(",")}],"${HISTORY_FIELDS.remaining}":${remaining}}`,
+	);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -202,7 +308,8 @@ function normalizeCollabWebBaseUrl(relayUrl: string, webUrl?: string): string {
 /**
  * Render the browser deep link. The browser UI may be hosted separately from
  * the relay; the fragment always carries the relay-specific collab link, so
- * room secrets stay out of HTTP path and query bytes.
+ * room secrets stay out of HTTP path and query bytes. See {@link formatCollabLink}
+ * for `localRelayUrl`.
  */
 export function formatCollabWebLink(
 	relayUrl: string,
@@ -210,6 +317,8 @@ export function formatCollabWebLink(
 	key: Uint8Array,
 	writeToken?: Uint8Array,
 	webUrl?: string,
+	localRelayUrl?: string,
 ): string {
-	return `${normalizeCollabWebBaseUrl(relayUrl, webUrl)}/#${formatCollabLink(relayUrl, roomId, key, writeToken)}`;
+	const link = formatCollabLink(relayUrl, roomId, key, writeToken, localRelayUrl);
+	return `${normalizeCollabWebBaseUrl(relayUrl, webUrl)}/#${link}`;
 }

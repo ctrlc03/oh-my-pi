@@ -56,10 +56,10 @@ async function quietHost() {
 	return { ...fixture, socket, send, sent, hello, setStreaming };
 }
 
-const note = (id: string) => ({
+const note = (id: string, parentId: string | null = null) => ({
 	type: "custom_message" as const,
 	id,
-	parentId: null,
+	parentId,
 	timestamp: "2026-07-20T00:00:00Z",
 	customType: "note",
 	content: id,
@@ -75,7 +75,7 @@ describe("collab host with no joined guest", () => {
 
 		h.hello(1);
 		h.emit({ type: "agent_start" });
-		h.append(note("after-join"));
+		h.append(note("after-join", "before-join"));
 		expect(h.sent()[0]).toBe("welcome");
 		expect(h.sent()).toEqual(expect.arrayContaining(["event", "entry"]));
 	});

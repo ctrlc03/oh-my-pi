@@ -1,0 +1,72 @@
+/* Split view: a second session, or a pane placed beside (see workspace.css), beside the conversation.
+ * Panes reuse the `.sh-panel` surface; the selectors below carry `.sh-main >`
+ * so they win over shell.css whichever stylesheet loads first. */
+
+/* Width: the user's size (a share of the row, set by dragging the divider; see lib/pane-size.ts), 36% until
+ * they pick one. Panes give way before the conversation does: it keeps 360px. */
+.sh-main > .sh-split-pane {
+	flex: 0 1 36%;
+	min-width: 320px;
+	margin-left: 8px;
+	align-items: stretch;
+}
+
+.sh-main > .sh-split-pane[data-pane="beside"] {
+	flex-basis: var(--sh-beside-w, 36%);
+}
+
+.sh-main > .sh-split-pane[data-pane="dock"] {
+	flex-basis: var(--sh-dock-w, 36%);
+}
+
+.sh-main[data-split] > .sh-column {
+	min-width: 360px;
+}
+
+/* The focused pane is outlined, so it is clear which one the keyboard acts on. */
+.sh-main[data-split] > .sh-column > .sh-panel:focus-within {
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.sh-split-pane .sh-transcript,
+.sh-split-pane .sh-composer {
+	margin-inline: auto;
+}
+
+.sh-split-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 8px 8px 14px;
+	border-bottom: 1px solid var(--border);
+}
+
+.sh-split-title {
+	flex: 1 1 auto;
+}
+
+.sh-split-actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+}
+
+.sh-split-ended {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 14px;
+	font-size: 13px;
+	color: var(--err);
+	background: color-mix(in srgb, var(--err) 10%, transparent);
+}
+
+/* The side pane holds the sheet placed beside: the sheet's own frame is the surface. */
+.sh-split-dock {
+	padding: 0;
+}

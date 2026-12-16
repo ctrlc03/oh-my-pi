@@ -3,7 +3,7 @@
  * `globalThis` feature probes, no host package imports.
  */
 import { parseJsonStringArray } from "@oh-my-pi/pi-utils/json";
-import type { ToolResultImage, ToolResultLike } from "./types";
+import type { ToolResultBlock, ToolResultImage, ToolResultLike } from "./types";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -161,6 +161,20 @@ export function detailsRecord(result: ToolResultLike | undefined): Record<string
 	return result && isRecord(result.details) ? result.details : null;
 }
 
+/** Result with `details.images` (`{data, mimeType}[]`, how `generate_image` ships its output) appended as image blocks. */
+export function withDetailImages(result: ToolResultLike | undefined): ToolResultLike | undefined {
+	const details = detailsRecord(result);
+	if (!result || !details || !Array.isArray(details.images)) return result;
+	const extra: ToolResultBlock[] = [];
+	for (const img of details.images) {
+		if (isRecord(img) && typeof img.data === "string" && typeof img.mimeType === "string") {
+			extra.push({ type: "image", data: img.data, mimeType: img.mimeType });
+		}
+	}
+	if (extra.length === 0) return result;
+	return { content: [...result.content, ...extra], details: result.details, isError: result.isError };
+}
+
 /** Compact one-line JSON digest of arbitrary args (generic summary fallback). */
 export function argsDigest(args: unknown, maxLen = 96): string {
 	if (args == null) return "";
@@ -181,4 +195,37 @@ interface HljsLike {
 export function getHljs(): HljsLike | null {
 	const candidate = (globalThis as { hljs?: HljsLike }).hljs;
 	return candidate && typeof candidate.highlight === "function" ? candidate : null;
+}
+
+/** Path from a hashline `[path#TAG]` / `[path]` header line, or null. */
+function headerPath(line: string): string | null {
+	const trimmed = line.trimEnd();
+	if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return null;
+	let body = trimmed.slice(1, -1).trim();
+	const hash = /#[0-9a-fA-F]{4}$/.exec(body);
+	if (hash) body = body.slice(0, hash.index);
+	if (body.length >= 2) {
+		const first = body[0];
+		if ((first === '"' || first === "'") && first === body[body.length - 1]) body = body.slice(1, -1);
+	}
+	return body.length > 0 ? body : null;
+}
+
+const APPLY_PATCH_HEADER_RE = /^\*{3} (?:Update|Add|Delete) File:\s*(.+)$/;
+
+/** File paths named by hashline or apply_patch section headers, in order. */
+export function inputPaths(input: string): string[] {
+	const stripped = input.startsWith("\uFEFF") ? input.slice(1) : input;
+	const paths: string[] = [];
+	for (const rawLine of stripped.split("\n")) {
+		const line = rawLine.replace(/\r$/, "");
+		const fromHashline = headerPath(line);
+		if (fromHashline) {
+			paths.push(fromHashline);
+			continue;
+		}
+		const fromApplyPatch = APPLY_PATCH_HEADER_RE.exec(line.trim());
+		if (fromApplyPatch) paths.push(fromApplyPatch[1].trim());
+	}
+	return paths;
 }

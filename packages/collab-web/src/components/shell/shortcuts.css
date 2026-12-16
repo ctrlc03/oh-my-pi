@@ -1,0 +1,127 @@
+/* Shortcuts panel: group headings over label / keycap rows. sh-keys-* namespace. */
+
+.sh-keys-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.sh-keys-bar {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.sh-keys {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.sh-keys-group {
+	margin: 10px 0 2px;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--fg-faint);
+}
+
+.sh-keys-list {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 6px 16px;
+	margin: 0;
+	font-size: 13.5px;
+}
+
+.sh-keys-list dt {
+	color: var(--fg);
+}
+
+.sh-keys-list dd {
+	margin: 0;
+	text-align: right;
+}
+
+.sh-keys-gesture {
+	font-size: 12.5px;
+	color: var(--fg-muted);
+}
+
+.sh-kbd {
+	display: inline-block;
+	min-width: 22px;
+	padding: 1px 7px;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	text-align: center;
+	color: var(--fg);
+	background: var(--bg-raised);
+	border: 1px solid var(--border-strong);
+	border-radius: 6px;
+}
+
+.sh-keys-hint {
+	margin-bottom: 4px;
+}
+
+.sh-keys-list dt {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.sh-keys-list dd {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+}
+
+.sh-keys-warn,
+.sh-keys-error {
+	font-size: 12px;
+}
+
+.sh-keys-warn {
+	color: var(--warn);
+}
+
+.sh-keys-error {
+	color: var(--err);
+}
+
+/* A keycap that is a button: click, then press the new keys. */
+.sh-kbd-edit {
+	cursor: pointer;
+	transition:
+		border-color 120ms ease-out,
+		box-shadow 120ms ease-out;
+}
+
+.sh-kbd-edit:hover {
+	border-color: var(--edge-top);
+}
+
+.sh-kbd-edit:focus-visible {
+	outline: none;
+	border-color: var(--ring);
+	box-shadow: 0 0 0 3px var(--ring-soft);
+}
+
+.sh-kbd-custom {
+	border-color: var(--accent);
+}
+
+.sh-kbd-recording {
+	color: var(--accent);
+	border-color: var(--ring);
+	box-shadow: 0 0 0 3px var(--ring-soft);
+}
+
+.sh-keys-reset {
+	min-height: 26px;
+	min-width: 26px;
+}

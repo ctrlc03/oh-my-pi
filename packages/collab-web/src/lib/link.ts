@@ -16,6 +16,8 @@ export {
 	encodeBase64Url,
 	formatCollabLink,
 	generateRoomId,
+	LOCAL_RELAY_LINK_PARAM,
+	normalizeLocalRelayUrl,
 	packEnvelope,
 	parseCollabLink,
 	ROOM_ID_BYTES,

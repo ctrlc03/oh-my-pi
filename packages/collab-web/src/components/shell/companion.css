@@ -1,0 +1,813 @@
+/* Companion features: working tree, file viewer, start session, share idle sessions.
+ * Builds on the shell.css sheet, button and recents primitives; token colours only. */
+
+/* ---- card / switcher actions ---- */
+.sh-card-action {
+	align-self: flex-start;
+	margin-top: 2px;
+}
+
+.sh-idle {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 6px;
+}
+
+.sh-idle-info {
+	cursor: default;
+}
+
+.sh-idle-info:hover {
+	background: transparent;
+}
+
+/* The chips go under a name that would otherwise be squeezed to a letter or two. */
+.sh-recent-title-wrap {
+	flex-wrap: wrap;
+	row-gap: 4px;
+}
+
+.sh-recent-title-wrap > .sh-recent-name {
+	max-width: 100%;
+}
+
+.sh-idle-share {
+	flex: none;
+}
+
+/* ---- start a session ---- */
+.sh-btn.sh-start-new {
+	height: 44px;
+	font-size: 14px;
+}
+
+/* Disabled primary buttons in sheets: flat and readable (the faded accent fill left the label unreadable). */
+.sh-sheet .sh-btn.sh-btn-primary:disabled {
+	opacity: 1;
+	color: var(--fg-muted);
+	background: var(--bg-overlay);
+	border-color: var(--border-strong);
+}
+
+.sh-sheet-head .sh-start-title {
+	flex: 1;
+}
+
+.sh-start-progress {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+	padding: 20px 8px 12px;
+	text-align: center;
+	color: var(--fg-muted);
+}
+
+.sh-start-progress-title {
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--fg);
+	overflow-wrap: anywhere;
+}
+
+.sh-start-sandbox {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 10px 12px;
+	margin-bottom: 10px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--bg-raised);
+	cursor: pointer;
+}
+
+.sh-start-sandbox input {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 1px 0 0;
+	accent-color: var(--accent);
+}
+
+.sh-start-sandbox-text {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.sh-start-sandbox-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--fg);
+}
+
+/* Display-less wrapper: the sheet's own column and gap lay the form out; it only catches ⌘Enter from its fields. */
+.sh-start-form {
+	display: contents;
+}
+
+/* The sheet scrolls when the form is taller than the screen; its rows keep their height instead of squeezing. */
+.sh-start-form > *,
+.sh-start-runs {
+	flex-shrink: 0;
+}
+
+.sh-start-actions {
+	display: flex;
+	gap: 8px;
+}
+
+.sh-start-actions .sh-btn {
+	flex: 1;
+}
+
+.sh-start-more-hint {
+	margin-top: -4px;
+}
+
+/* ---- choose another folder (FolderBrowser) ---- */
+/* Display-less wrapper like the start form: the sheet's column and gap lay it out. */
+.sh-browse {
+	display: contents;
+}
+
+.sh-browse > * {
+	flex-shrink: 0;
+}
+
+.sh-browse-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.sh-browse-path {
+	flex: 1;
+	min-width: 0;
+}
+
+.sh-browse-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.sh-browse-hidden {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	font-size: 13px;
+	color: var(--fg-muted);
+	cursor: pointer;
+}
+
+.sh-browse-hidden input {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	accent-color: var(--accent);
+}
+
+/* A folder with hundreds of subfolders scrolls inside the sheet, so the path and *Use this folder* stay in reach. */
+.sh-browse-list {
+	max-height: min(calc(var(--viewport-height, var(--view-h)) * 0.5), 420px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.sh-browse-recover {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+@media (any-pointer: coarse) {
+	.sh-browse-path {
+		min-height: 44px;
+	}
+
+	.sh-browse-hidden {
+		min-height: 44px;
+	}
+
+	.sh-browse-hidden input {
+		width: 20px;
+		height: 20px;
+	}
+}
+
+/* Sessions started without leaving the sheet. */
+.sh-start-runs {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.sh-start-run {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--bg-raised);
+}
+
+.sh-start-run-icon {
+	flex: none;
+	color: var(--fg-muted);
+}
+
+.sh-start-run-icon.sh-start-run-ok {
+	color: var(--ok);
+}
+
+.sh-start-run-text {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.sh-start-run-title {
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--fg);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sh-start-run-open {
+	flex: none;
+}
+
+@media (any-pointer: coarse) {
+	.sh-start-run-open {
+		min-height: 44px;
+	}
+}
+
+.sh-start-prompt {
+	display: grid;
+	gap: 6px;
+}
+
+.sh-input.sh-start-prompt-input {
+	height: auto;
+	min-height: 72px;
+	padding: 8px 11px;
+	line-height: 1.4;
+	resize: vertical;
+}
+
+/* ---- sandboxed sessions ---- */
+.sh-chip.sh-chip-sandboxed {
+	gap: 4px;
+	color: var(--ok);
+}
+
+.sh-sandboxed-mark {
+	display: inline-flex;
+	flex: none;
+	color: var(--ok);
+}
+
+/* ---- file viewer ---- */
+.sh-sheet-head .sh-file-path {
+	flex: 1;
+	font: 500 13px / 1.4 var(--font-mono);
+	letter-spacing: 0;
+}
+
+.sh-file-actions {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+}
+
+.sh-file-status {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.sh-file-meta {
+	display: flex;
+	gap: 12px;
+	font: 400 11.5px / 1.4 var(--font-mono);
+	color: var(--fg-faint);
+}
+
+.sh-file-note {
+	padding: 8px 10px;
+	font-size: 12.5px;
+	color: var(--warn);
+	background: color-mix(in srgb, var(--warn) 12%, transparent);
+	border-radius: var(--radius);
+}
+
+.sh-file-view {
+	display: flex;
+	max-height: calc(var(--viewport-height, var(--view-h)) - 230px);
+	overflow: auto;
+	font: 400 12px / 1.5 var(--font-mono);
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.sh-file-gutter {
+	position: sticky;
+	left: 0;
+	flex: none;
+	margin: 0;
+	padding: 8px 8px 8px 10px;
+	text-align: right;
+	color: var(--fg-faint);
+	background: var(--bg-inset);
+	border-right: 1px solid var(--border);
+	user-select: none;
+}
+
+.sh-file-text {
+	--pad: 8px;
+	position: relative;
+	/* Grow to the viewer's width so the highlight band spans it. */
+	flex: 1 0 auto;
+	margin: 0;
+	padding: var(--pad) 12px;
+	tab-size: 4;
+	color: var(--fg);
+}
+
+/* Line highlight: `--hit-line` is 1-based and the row height is the 1.5 line-height. */
+.sh-file-hit {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: calc(var(--pad) + (var(--hit-line) - 1) * 1.5em);
+	height: 1.5em;
+	background: var(--accent-muted);
+	border-left: 2px solid var(--accent);
+	pointer-events: none;
+}
+
+/* The code element must not pick up the UA monospace font size, or rows drift from the gutter. */
+.sh-file-code {
+	font: inherit;
+}
+
+/* Syntax tokens (highlight.js classes, palette in tokens.css). Colour only: weight and
+ * width stay as the plain text so the gutter and the hit band keep lining up. */
+.sh-file-code .hljs-comment,
+.sh-file-code .hljs-quote {
+	color: var(--syn-comment);
+	font-style: italic;
+}
+
+.sh-file-code .hljs-keyword,
+.sh-file-code .hljs-selector-tag,
+.sh-file-code .hljs-doctag,
+.sh-file-code .hljs-name,
+.sh-file-code .hljs-section {
+	color: var(--syn-keyword);
+}
+
+.sh-file-code .hljs-tag {
+	color: var(--fg-muted);
+}
+
+.sh-file-code .hljs-string,
+.sh-file-code .hljs-regexp,
+.sh-file-code .hljs-addition {
+	color: var(--syn-string);
+}
+
+.sh-file-code .hljs-number,
+.sh-file-code .hljs-literal,
+.sh-file-code .hljs-symbol,
+.sh-file-code .hljs-bullet {
+	color: var(--syn-number);
+}
+
+.sh-file-code .hljs-type,
+.sh-file-code .hljs-built_in,
+.sh-file-code .hljs-title.class_ {
+	color: var(--syn-type);
+}
+
+.sh-file-code .hljs-title,
+.sh-file-code .hljs-link {
+	color: var(--syn-function);
+}
+
+.sh-file-code .hljs-attr,
+.sh-file-code .hljs-attribute,
+.sh-file-code .hljs-property,
+.sh-file-code .hljs-selector-id,
+.sh-file-code .hljs-selector-class {
+	color: var(--syn-attr);
+}
+
+.sh-file-code .hljs-meta {
+	color: var(--syn-meta);
+}
+
+.sh-file-code .hljs-deletion {
+	color: var(--err);
+}
+
+.sh-file-code .hljs-emphasis {
+	font-style: italic;
+}
+
+/* ---- tabs ---- */
+.sh-tabs {
+	display: flex;
+	gap: 4px;
+	padding: 3px;
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.sh-tab {
+	flex: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 36px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--fg-muted);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.sh-tab[aria-selected="true"] {
+	color: var(--fg);
+	background: var(--bg-overlay);
+}
+
+.sh-tab-count {
+	font: 400 11px / 1 var(--font-mono);
+	color: var(--fg-faint);
+}
+
+/* ---- working tree ---- */
+.sh-tree-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.sh-tree-branch {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	font: 500 13px / 1.4 var(--font-mono);
+}
+
+.sh-tree-branch svg {
+	flex: none;
+	color: var(--fg-faint);
+}
+
+.sh-tree-branch-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sh-tree-sync {
+	flex: none;
+	display: inline-flex;
+	gap: 6px;
+	font: 400 11.5px / 1.4 var(--font-mono);
+	color: var(--fg-faint);
+}
+
+.sh-tree-error {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 10px;
+}
+
+.sh-tree-open {
+	align-self: flex-start;
+}
+
+.sh-status-badge {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	font: 600 11px / 1 var(--font-mono);
+	border-radius: var(--radius-sm);
+	color: var(--fg-muted);
+	background: var(--hover);
+}
+
+.sh-status-badge-add {
+	color: var(--ok);
+	background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.sh-status-badge-mod {
+	color: var(--warn);
+	background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.sh-status-badge-del {
+	color: var(--err);
+	background: color-mix(in srgb, var(--err) 14%, transparent);
+}
+
+.sh-status-badge-move {
+	color: var(--accent);
+	background: var(--accent-muted);
+}
+
+.sh-commits {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.sh-commit {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+}
+
+.sh-commit-subject {
+	font-size: 13.5px;
+	overflow-wrap: anywhere;
+}
+
+/* ---- unified diff ---- */
+.sh-udiff {
+	display: grid;
+	grid-template-columns: minmax(100%, max-content);
+	padding: 4px 0;
+	overflow-x: auto;
+	font: 400 12px / 1.5 var(--font-mono);
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.sh-udiff-row {
+	padding: 0 10px;
+	white-space: pre;
+	tab-size: 4;
+}
+
+.sh-udiff-add {
+	color: var(--ok);
+	background: color-mix(in srgb, var(--ok) 11%, transparent);
+}
+
+.sh-udiff-del {
+	color: var(--err);
+	background: color-mix(in srgb, var(--err) 11%, transparent);
+}
+
+.sh-udiff-hunk {
+	color: var(--fg-faint);
+}
+
+/* Line numbers and commenting. The container lets notes span the visible width only, so a
+   long line scrolling the diff sideways does not stretch the comment box off screen. */
+.sh-udiff {
+	container-type: inline-size;
+}
+
+.sh-udiff-num {
+	display: inline-block;
+	min-width: 3.5ch;
+	padding-right: 6px;
+	font-size: 11px;
+	text-align: right;
+	color: var(--fg-faint);
+	user-select: none;
+}
+
+.sh-udiff-num + .sh-udiff-num {
+	margin-right: 8px;
+}
+
+.sh-udiff-pick {
+	cursor: pointer;
+}
+
+.sh-udiff-pick:hover {
+	background-image: linear-gradient(var(--hover), var(--hover));
+}
+
+.sh-udiff-pick:focus-visible {
+	outline: 1px solid var(--ring);
+	outline-offset: -1px;
+}
+
+.sh-udiff-commented {
+	box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* An added line an agent wrote (the editor's Agent-written lines setting): a thin bar a little in from the left edge,
+   clear of the commented and selected rows' own edge; the row's title says which session, turn and model wrote it. */
+.sh-udiff-agent {
+	position: relative;
+}
+
+.sh-udiff-agent::before {
+	content: "";
+	position: absolute;
+	inset: 2px auto 2px 3px;
+	width: 2px;
+	border-radius: 1px;
+	background: color-mix(in srgb, var(--accent) 65%, transparent);
+	pointer-events: none;
+}
+
+.sh-udiff-sel,
+.sh-udiff-sel:hover {
+	background-image: linear-gradient(
+		color-mix(in srgb, var(--accent) 20%, transparent),
+		color-mix(in srgb, var(--accent) 20%, transparent)
+	);
+	box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.sh-udiff-note {
+	position: sticky;
+	left: 0;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100cqw;
+	padding: 8px 10px;
+	font: 400 13px / 1.45 var(--font-ui);
+	white-space: normal;
+	background: var(--bg-raised);
+	border-block: 1px solid var(--border);
+}
+
+.sh-udiff-note-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.sh-udiff-note-lines {
+	flex: 1;
+	min-width: 0;
+	font: 400 11.5px / 1.4 var(--font-mono);
+	color: var(--fg-faint);
+}
+
+.sh-udiff-note-btn {
+	height: 24px;
+	padding: 0 8px;
+	font-size: 12px;
+}
+
+.sh-udiff-note-text {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.sh-udiff-textarea {
+	height: auto;
+	padding: 8px 11px;
+	font-family: inherit;
+	line-height: 1.45;
+	resize: vertical;
+}
+
+.sh-udiff-hint {
+	font-size: 12px;
+	color: var(--fg-faint);
+}
+
+.sh-udiff-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+/* ---- review bar: the comments waiting to go to the agent ---- */
+.sh-review-bar {
+	position: sticky;
+	bottom: var(--safe-bottom);
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 10px;
+	background: var(--bg-raised);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	box-shadow: var(--shadow-card);
+}
+
+.sh-review-bar-text {
+	flex: 1;
+	min-width: 0;
+	font-size: 13px;
+}
+
+/* ---- phones: 44px touch targets ---- */
+@media (max-width: 640px) {
+	.sh-btn.sh-card-action,
+	.sh-btn.sh-idle-share,
+	.sh-btn.sh-tree-open {
+		height: 44px;
+	}
+
+	.sh-tab {
+		min-height: 44px;
+	}
+
+	.sh-udiff-note-btn {
+		height: 36px;
+	}
+
+	.sh-file-actions .sh-btn-icon,
+	.sh-tree-head .sh-btn-icon {
+		width: 44px;
+		height: 44px;
+	}
+}
+
+/* ---- touch screens, iPad included: 44px targets on the home and session-management surfaces ---- */
+@media (any-pointer: coarse) {
+	.sh-companion .sh-btn,
+	.sh-connect-card .sh-btn,
+	.sh-btn.sh-start-new,
+	.sh-inbox-item .sh-btn,
+	.sh-device .sh-btn,
+	.sh-invite .sh-btn,
+	.sh-org-undo .sh-btn,
+	.sh-spend .sh-btn,
+	.sh-review-confirm-actions .sh-btn,
+	.sh-recent .sh-btn {
+		min-height: 44px;
+	}
+
+	.sh-companion .sh-btn-icon,
+	.sh-connect-card .sh-btn-icon,
+	.sh-inbox-item .sh-btn-icon,
+	.sh-device .sh-btn-icon,
+	.sh-recent .sh-btn-icon {
+		min-width: 44px;
+	}
+}
+
+.sh-open-elsewhere {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+	background: color-mix(in srgb, var(--warn) 12%, transparent);
+	border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+	border-radius: var(--radius);
+}
+
+.sh-open-elsewhere-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+	color: var(--warn);
+}
+
+.sh-open-elsewhere-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}

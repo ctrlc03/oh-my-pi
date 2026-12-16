@@ -4,7 +4,7 @@
  */
 import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { resolveToolRenderer } from "./registry";
 import type { ToolRenderHost, ToolRenderProps, ToolResultLike } from "./types";
 import { isRecord, replaceTabs, stripAnsi } from "./util";
@@ -23,6 +23,18 @@ export interface ToolViewProps {
 	defaultOpen?: boolean;
 	/** Host capabilities (sub-session drill-down, …). */
 	host?: ToolRenderHost;
+	/** Replaces the card header: a host that frames the card itself (the transcript's blocks) draws its own. */
+	head?: (state: ToolHeadState) => ReactNode;
+}
+
+/** What a host-drawn card header needs: the display name and one-line summary, the status, and the open state with its toggle. */
+export interface ToolHeadState {
+	name: string;
+	status: "run" | "err" | "ok" | "pending";
+	open: boolean;
+	toggle(): void;
+	intent: string | undefined;
+	summary: ReactNode;
 }
 
 function normalizeArgs(raw: unknown): { args: Record<string, unknown>; intent: string | undefined } {
@@ -68,6 +80,43 @@ function toolCommandRecords(result: ToolResultLike | undefined): ToolCommandReco
 	return records;
 }
 
+export interface XdevDispatch {
+	tool: string;
+	args: Record<string, unknown>;
+	inner: unknown;
+}
+
+/**
+ * The device tool a successful `write xd://<tool>` call ran, with its own args and details.
+ * Legacy spelling: hosts before the tool-command records embedded the dispatch in the write
+ * result; the transcript lib still replays those sessions.
+ */
+export function executeXdevDispatch(name: string, result: ToolResultLike | undefined): XdevDispatch | null {
+	if (name !== "write" || result?.isError === true || !isRecord(result?.details)) return null;
+	const xdev = result.details.xdev;
+	if (!isRecord(xdev) || xdev.mode !== "execute" || typeof xdev.tool !== "string") return null;
+	return { tool: xdev.tool, args: isRecord(xdev.args) ? xdev.args : {}, inner: xdev.inner };
+}
+
+/** Lines of live output shown under a running tool. */
+const PARTIAL_LINES = 10;
+/** Character cap on those lines, for output without line breaks. */
+const PARTIAL_CHARS = 2048;
+
+/**
+ * The newest lines of a running tool's output. Hosts send the whole rolling
+ * buffer on every update, and progress meters (downloads, installs) arrive as a
+ * new line per redraw, so only the tail is worth rendering.
+ */
+function partialTail(text: string): string {
+	const end = text.trimEnd();
+	let start = end.length;
+	for (let i = 0; i < PARTIAL_LINES && start > 0; i++) start = end.lastIndexOf("\n", start - 1);
+	const tail = start < 0 ? end : end.slice(start + 1);
+	const clean = stripAnsi(replaceTabs(tail));
+	return clean.length > PARTIAL_CHARS ? `…${clean.slice(-PARTIAL_CHARS)}` : clean;
+}
+
 export function ToolView(props: ToolViewProps): ReactNode {
 	const [open, setOpen] = useState(props.defaultOpen ?? false);
 	const { args, intent: argIntent } = normalizeArgs(props.args);
@@ -85,29 +134,46 @@ export function ToolView(props: ToolViewProps): ReactNode {
 
 	const isError = props.result?.isError === true;
 	const status = props.running ? "run" : isError ? "err" : props.result ? "ok" : "pending";
-	const partial = props.running && !props.result && props.partial ? stripAnsi(replaceTabs(props.partial)) : "";
+	const partial = props.running && !props.result && props.partial ? partialTail(props.partial) : "";
+	const partialView = useRef<HTMLPreElement>(null);
+	// Keep the newest line in view as output streams; wrapped lines can still overflow the box.
+	useLayoutEffect(() => {
+		const view = partialView.current;
+		if (view) view.scrollTop = view.scrollHeight;
+	}, [partial]);
 
 	return (
 		<>
 			<div className={`tv-card${isError ? " tv-card--error" : ""}`}>
-				<button
-					type="button"
-					className="tv-head"
-					aria-expanded={open}
-					onClick={() => setOpen(v => !v)}
-					title={label}
-				>
-					{status === "run" ? (
-						<span className="tv-spin" aria-label="running" />
-					) : (
-						<span className={`tv-status tv-status--${status}`} aria-hidden="true" />
-					)}
-					<span className="tv-name">{props.name}</span>
-					<span className="tv-sum">
-						<renderer.Summary {...renderProps} />
-					</span>
-					<span className="tv-chev" aria-hidden="true" />
-				</button>
+				{props.head ? (
+					props.head({
+						name: props.name,
+						status,
+						open,
+						toggle: () => setOpen(v => !v),
+						intent: label,
+						summary: <renderer.Summary {...renderProps} />,
+					})
+				) : (
+					<button
+						type="button"
+						className="tv-head"
+						aria-expanded={open}
+						onClick={() => setOpen(v => !v)}
+						title={label}
+					>
+						{status === "run" ? (
+							<span className="tv-spin" aria-label="running" />
+						) : (
+							<span className={`tv-status tv-status--${status}`} aria-hidden="true" />
+						)}
+						<span className="tv-name">{props.name}</span>
+						<span className="tv-sum">
+							<renderer.Summary {...renderProps} />
+						</span>
+						<span className="tv-chev" aria-hidden="true" />
+					</button>
+				)}
 				{open && (
 					<div className="tv-body">
 						{label && <div className="tv-intent">{label}</div>}
@@ -115,7 +181,9 @@ export function ToolView(props: ToolViewProps): ReactNode {
 					</div>
 				)}
 				{partial && (
-					<pre className="tv-partial">{partial.length > 2048 ? `…${partial.slice(-2048)}` : partial}</pre>
+					<pre ref={partialView} className="tv-partial">
+						{partial}
+					</pre>
 				)}
 			</div>
 			{commands.length > 0 && (

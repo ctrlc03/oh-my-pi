@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { type LocalRelay, startLocalRelay } from "../scripts/local-relay";
+import { type LocalRelay, type LocalRelayOptions, startLocalRelay } from "../scripts/local-relay";
 import { packEnvelope, unpackEnvelope } from "../src/lib/link";
 
 const ROOM = "/r/RelayRoom_12345";
@@ -89,4 +89,43 @@ it("enforces a single host and notifies and disconnects guests once the host lea
 	host.close(1000);
 	expect(await closing).toEqual({ t: "room-closed" });
 	expect((await closed).code).toBe(4001);
+}, 1_000);
+
+async function withRelay(options: LocalRelayOptions, run: (http: string, ws: string) => Promise<void>): Promise<void> {
+	const custom = startLocalRelay(0, options);
+	try {
+		await run(custom.url.replace(/^ws:/, "http:"), custom.url);
+	} finally {
+		custom.stop();
+	}
+}
+
+it("can refuse a guest for a missing room before upgrading, so a browser fails without opening", async () => {
+	await withRelay({ refuseMissingRooms: true }, async (http, ws) => {
+		expect((await fetch(`${http}${ROOM}?role=guest`)).status).toBe(404);
+		const host = new WebSocket(`${ws}${ROOM}?role=host`);
+		sockets.push(host);
+		await next(host, "open");
+		expect((await fetch(`${http}${ROOM}?role=guest`)).status).toBe(426);
+	});
+}, 1_000);
+
+it("only answers requests addressed to a loopback host name", async () => {
+	const http = relay.url.replace(/^ws:/, "http:");
+	const rebound = await fetch(`${http}${ROOM}?role=guest`, { headers: { host: "attacker.example:80" } });
+	expect(rebound.status).toBe(403);
+	const named = await fetch(`${http}${ROOM}?role=guest`, {
+		headers: { host: `localhost:${new URL(http).port}` },
+	});
+	expect(named.status).not.toBe(403);
+}, 1_000);
+
+it("lets a browser join as a guest only from an allowed origin, and never host", async () => {
+	await withRelay({ allowedOrigins: ["https://app.example"] }, async http => {
+		const guestAt = (origin: string) => fetch(`${http}${ROOM}?role=guest`, { headers: { origin } });
+		expect((await guestAt("https://app.example")).status).toBe(426);
+		expect((await guestAt("https://evil.example")).status).toBe(403);
+		const hostFromBrowser = await fetch(`${http}${ROOM}?role=host`, { headers: { origin: "https://app.example" } });
+		expect(hostFromBrowser.status).toBe(403);
+	});
 }, 1_000);

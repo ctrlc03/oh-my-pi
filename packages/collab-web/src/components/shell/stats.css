@@ -1,0 +1,305 @@
+/* Usage and all-sessions sheets. Builds on the shell.css sheet, segmented and recents
+ * primitives; token colours only. Charts are plain SVG rects and CSS bars. */
+
+.sh-stats-head-actions {
+	display: inline-flex;
+	gap: 4px;
+}
+
+.sh-stats-body {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	transition: opacity 120ms ease-out;
+}
+
+.sh-stats-stale {
+	opacity: 0.5;
+}
+
+.sh-stats-section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.sh-stats-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+/* ---- headline numbers ---- */
+.sh-stats-headline {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+	margin: 0;
+}
+
+.sh-stats-cell {
+	display: flex;
+	flex-direction: column-reverse;
+	gap: 2px;
+	padding: 10px 12px;
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.sh-stats-value {
+	margin: 0;
+	font: 600 20px / 1.2 var(--font-mono);
+	letter-spacing: -0.02em;
+}
+
+.sh-stats-label {
+	font-size: 12px;
+	color: var(--fg-muted);
+}
+
+/* ---- bar chart ---- */
+.sh-stats-chart {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.sh-stats-readout {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 2px 12px;
+	min-height: 18px;
+	font-size: 12.5px;
+}
+
+.sh-stats-readout-num {
+	font-family: var(--font-mono);
+	color: var(--fg-muted);
+}
+
+.sh-stats-hint {
+	color: var(--fg-faint);
+}
+
+.sh-stats-plot {
+	position: relative;
+	height: 120px;
+	padding-top: 14px;
+	touch-action: pan-y;
+	cursor: crosshair;
+}
+
+.sh-stats-axis-max {
+	position: absolute;
+	top: 0;
+	left: 0;
+	font: 400 10.5px / 1 var(--font-mono);
+	color: var(--fg-faint);
+	pointer-events: none;
+}
+
+.sh-stats-svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border-bottom: 1px solid var(--border-strong);
+}
+
+.sh-stats-bar {
+	fill: var(--accent-a);
+	opacity: 0.55;
+}
+
+.sh-stats-bar-on {
+	fill: var(--accent);
+	opacity: 1;
+}
+
+.sh-stats-axis {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	font: 400 10.5px / 1 var(--font-mono);
+	color: var(--fg-faint);
+}
+
+/* ---- ranked lists ---- */
+.sh-stats-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.sh-stats-row {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.sh-stats-row-line {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	min-width: 0;
+}
+
+.sh-stats-row-name {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	overflow: hidden;
+	font-size: 13.5px;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.sh-stats-row-sub {
+	font-size: 11.5px;
+	color: var(--fg-faint);
+}
+
+.sh-stats-row-cost {
+	flex: none;
+	font: 500 13px / 1 var(--font-mono);
+}
+
+.sh-stats-meter {
+	height: 4px;
+	overflow: hidden;
+	background: var(--bg-overlay);
+	border-radius: 999px;
+}
+
+.sh-stats-meter-fill {
+	display: block;
+	height: 100%;
+	background: var(--accent-gradient);
+	border-radius: 999px;
+}
+
+.sh-stats-row-meta,
+.sh-stats-foot {
+	font: 400 11.5px / 1.4 var(--font-mono);
+	color: var(--fg-faint);
+}
+
+/* ---- all sessions ---- */
+.sh-stats-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--fg-faint);
+}
+
+.sh-stats-search .sh-input {
+	flex: 1;
+	min-width: 0;
+}
+
+.sh-stats-group {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.sh-stats-group-cost {
+	flex: none;
+	font-family: var(--font-mono);
+}
+
+/* Open, Share and Resume line up down a list whatever the word. */
+.sh-stats-body .sh-idle-share {
+	min-width: 92px;
+}
+
+/* A wide sheet (iPad landscape, desktop) lists the folders in two columns: one row per line would
+ * leave the eye a full sheet width between a session's name and its Open button. */
+@media (min-width: 1000px) {
+	.sh-stats-cols {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		align-items: start;
+		gap: 16px 28px;
+	}
+}
+
+/* A range or mode picker spans the sheet: segments share the width instead of crowding the left. */
+.sh-segmented-fill {
+	display: flex;
+}
+
+.sh-segmented-fill .sh-segment {
+	flex: 1;
+	justify-content: center;
+}
+
+.sh-stats-models {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin-top: 2px;
+}
+
+.sh-stats-more {
+	font: 400 11px / 1 var(--font-mono);
+	color: var(--fg-faint);
+}
+
+.sh-chip.sh-chip-live {
+	color: var(--live);
+	border-color: color-mix(in srgb, var(--live) 40%, transparent);
+}
+
+@media (min-width: 640px) {
+	.sh-stats-headline {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+
+	.sh-stats-plot {
+		height: 150px;
+	}
+}
+
+.sh-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+/* Buttons share each row evenly, so a wrapped one spans the card instead of
+ * hanging alone at the left. */
+.sh-card-actions .sh-card-action {
+	flex: 1 1 124px;
+	padding: 0 10px;
+}
+
+/* ---- spend alert limits ---- */
+.sh-spend {
+	display: grid;
+	gap: 8px;
+}
+
+.sh-spend-field {
+	display: grid;
+	gap: 4px;
+}
+
+.sh-spend .sh-btn {
+	justify-self: start;
+}
+
+.sh-usage-computer {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}

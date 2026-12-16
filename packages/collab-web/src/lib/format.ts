@@ -1,5 +1,7 @@
 /** Small pure formatting helpers shared across collab-web components. */
 
+import { scratchLabel } from "./scratch";
+
 /** HTML-escape text destined for `dangerouslySetInnerHTML`. */
 export function escapeHtml(s: string): string {
 	return s
@@ -10,7 +12,7 @@ export function escapeHtml(s: string): string {
 		.replaceAll("'", "&#39;");
 }
 
-/** "950", "12.3k", "1.2M" — tolerant of non-finite input. */
+/** "950", "12.3k", "1.2M", "5.2B" — tolerant of non-finite input. */
 export function fmtTokens(n: number): string {
 	if (!Number.isFinite(n) || n <= 0) return "0";
 	if (n < 1000) return String(Math.round(n));
@@ -18,8 +20,12 @@ export function fmtTokens(n: number): string {
 		const k = n / 1000;
 		return `${k >= 100 ? Math.round(k) : k.toFixed(1)}k`;
 	}
-	const m = n / 1_000_000;
-	return `${m >= 100 ? Math.round(m) : m.toFixed(1)}M`;
+	if (n < 1_000_000_000) {
+		const m = n / 1_000_000;
+		return `${m >= 100 ? Math.round(m) : m.toFixed(1)}M`;
+	}
+	const b = n / 1_000_000_000;
+	return `${b >= 100 ? Math.round(b) : b.toFixed(1)}B`;
 }
 
 /** "$0.004", "$0.42", "$4.20" — tolerant of non-finite input. */
@@ -54,15 +60,50 @@ export function relTime(tsMs: number): string {
 	return `${Math.floor(h / 24)}d ago`;
 }
 
+/** "812 B", "14.2 KB", "3.1 MB". */
+export function fmtBytes(n: number): string {
+	if (!Number.isFinite(n) || n < 0) return "0 B";
+	if (n < 1024) return `${Math.round(n)} B`;
+	if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+	return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Decimal sizes, as Finder shows free space: "812 MB", "4.4 GB", "89 GB", "1.2 TB". */
+export function fmtGb(bytes: number): string {
+	if (!Number.isFinite(bytes) || bytes < 0) return "0 MB";
+	if (bytes < 1e9) return `${Math.round(bytes / 1e6)} MB`;
+	if (bytes < 1e10) return `${(bytes / 1e9).toFixed(1)} GB`;
+	if (bytes < 1e12) return `${Math.round(bytes / 1e9)} GB`;
+	return `${(bytes / 1e12).toFixed(1)} TB`;
+}
+
+/** How long something has sat: "12 min", "3 h", "2 days". */
+export function fmtAge(ms: number): string {
+	if (!Number.isFinite(ms) || ms < 60_000) return "under a minute";
+	const min = Math.floor(ms / 60_000);
+	if (min < 60) return `${min} min`;
+	const hours = Math.floor(min / 60);
+	if (hours < 48) return `${hours} h`;
+	return `${Math.floor(hours / 24)} days`;
+}
+
+/** `dir/` (with trailing slash, or empty) and file name of a path. */
+export function splitPath(path: string): { dir: string; base: string } {
+	const at = path.lastIndexOf("/");
+	return at < 0 ? { dir: "", base: path } : { dir: path.slice(0, at + 1), base: path.slice(at + 1) };
+}
+
 /** "73%" from a 0–100 percent; em dash for null/non-finite. */
 export function fmtPercent(p: number | null | undefined): string {
 	if (p === null || p === undefined || !Number.isFinite(p)) return "—";
 	return `${Math.round(Math.min(100, Math.max(0, p)))}%`;
 }
 
-/** Home-relative, middle-elided path: "~/…/packages/collab-web". */
+/** Home-relative, middle-elided path: "~/…/packages/collab-web"; a scratch session's folder reads "Scratch · convert pngs". */
 export function shortenPath(p: string): string {
 	if (typeof p !== "string" || p.length === 0) return "";
+	const scratch = scratchLabel(p);
+	if (scratch !== null) return scratch;
 	let out = p.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
 	const segs = out.split("/");
 	if (segs.length > 4) out = `${segs[0]}/…/${segs.slice(-2).join("/")}`;

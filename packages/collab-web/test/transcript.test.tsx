@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import type { SessionEntry } from "@oh-my-pi/pi-wire";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../coding-agent/src/session/compaction/labels";
 import { SHAKE_DELTA_TYPE } from "../../coding-agent/src/session/compaction/types";
@@ -36,11 +37,11 @@ it("uses active args for a single running card, replacing the working shimmer", 
 	const entries = [message("reply", assistant([call]))];
 	const html = render({ entries, activeTools: new Map([[call.id, active]]), working: true });
 	expect(countElements(html, ".tv-card")).toBe(1);
-	expect(countElements(html, '[aria-label="running"]')).toBe(1);
+	expect(countElements(html, '[aria-label="Running"]')).toBe(1);
 	expect(html).toContain("effective-target");
 	expect(html).not.toContain("stale-target");
-	expect(html).not.toContain("thinking…");
-	expect(render({ working: true })).toContain("thinking…");
+	expect(html).not.toContain("Thinking…");
+	expect(render({ working: true })).toContain("Thinking…");
 });
 
 it("renders both host strings and guest text blocks as user Markdown", () => {
@@ -61,6 +62,53 @@ it("renders both host strings and guest text blocks as user Markdown", () => {
 	});
 	expect(countElements(html, ".tr-row--user .tr-md code")).toBe(1);
 	expect(countElements(html, ".tr-row--user .tr-md strong")).toBe(1);
+});
+
+const advisor = (details: unknown): SessionEntry => ({
+	type: "custom_message",
+	id: "advisor-entry",
+	parentId: null,
+	timestamp: TIMESTAMP,
+	customType: "advisor",
+	content:
+		'Review notes from earlier turns follow.\n<advisory severity="concern" guidance="weigh, don\'t blindly obey">\nCheck **both** branches.\n</advisory>',
+	details,
+	display: true,
+});
+
+it("draws advisor notes as a labelled message with their severity, not the agent-facing text", () => {
+	const html = render({
+		entries: [advisor({ notes: [{ note: "Check **both** branches.", severity: "concern", advisor: "reviewer" }] })],
+	});
+	expect(countElements(html, ".tr-block--advisor .tr-md strong")).toBe(1);
+	expect(countElements(html, '.tr-advisor[data-severity="concern"]')).toBe(1);
+	expect(countElements(html, '.tr-advisor-severity[data-severity="concern"]')).toBe(1);
+	expect(html).toContain("reviewer");
+	expect(html).not.toContain("Review notes from earlier turns");
+	expect(html).not.toContain("blindly obey");
+});
+
+it("labels each note of a mixed advisor batch with its own severity and advisor", () => {
+	const html = render({
+		entries: [
+			advisor({
+				notes: [
+					{ note: "Stop: this deletes data.", severity: "blocker", advisor: "safety" },
+					{ note: "Prefer a map here.", severity: "nit", advisor: "style", turnsAgo: 3 },
+				],
+			}),
+		],
+	});
+	expect(countElements(html, ".tr-advisor-note")).toBe(2);
+	expect(countElements(html, '.tr-advisor[data-severity="blocker"]')).toBe(1);
+	expect(countElements(html, ".tr-advisor-who")).toBe(2);
+	expect(html).toContain("3 turns ago");
+});
+
+it("shows advisor content under the advisor label when the details carry no notes", () => {
+	const html = render({ entries: [advisor(undefined)] });
+	expect(countElements(html, ".tr-block--advisor")).toBe(1);
+	expect(html).toContain("Check");
 });
 
 it("recomputes visible compaction titles from recorded metadata without displaying hidden custom messages", () => {
@@ -134,10 +182,34 @@ it("follows the tail when live, but preserves manual scroll until the next recon
 });
 
 it("mounts only the newest 100 entries and offers the rest", () => {
-	const html = render({ entries: Array.from({ length: 102 }, (_, i) => userEntry(`message-${i}-end`)) });
+	const html = render({ entries: Array.from({ length: 250 }, (_, i) => userEntry(`message-${i}-end`)) });
 	expect(countElements(html, ".tr-row--user")).toBe(100);
-	expect(html).toContain("message-101-end");
-	expect(html).toContain("message-2-end");
-	expect(html).not.toContain("message-1-end");
-	expect(html).toContain("show 2 earlier");
+	expect(html).toContain("message-249-end");
+	expect(html).toContain("message-150-end");
+	expect(html).not.toContain("message-149-end");
+	expect(html).toContain("Show 150 earlier entries");
+});
+
+const CLEARED_ENTRIES: SessionEntry[] = [
+	userEntry("a", "before-one"),
+	userEntry("b", "before-two"),
+	{ type: "reset_boundary", id: "clear", parentId: "b", timestamp: TIMESTAMP },
+	userEntry("c", "after-one"),
+];
+
+it("keeps what came before a /clear boundary behind a one-line expander, the divider and later turns visible", () => {
+	const html = render({ entries: CLEARED_ENTRIES, cleared: { from: 2, hiddenMessages: 2, onShow: () => {} } });
+	expect(html).toContain("2 earlier messages, before /clear");
+	expect(html).toContain("Context cleared");
+	expect(html).toContain("after-one");
+	expect(html).not.toContain("before-one");
+	expect(html).not.toContain("before-two");
+});
+
+it("shows every row of a /clear fold, the divider among them, once it is expanded", () => {
+	const html = render({ entries: CLEARED_ENTRIES });
+	expect(html).not.toContain("before /clear");
+	expect(html).toContain("before-one");
+	expect(html).toContain("Context cleared");
+	expect(html).toContain("after-one");
 });

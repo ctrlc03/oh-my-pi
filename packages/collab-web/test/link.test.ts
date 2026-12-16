@@ -4,6 +4,7 @@ import {
 	encodeBase64Url,
 	formatCollabLink,
 	generateRoomId,
+	normalizeLocalRelayUrl,
 	packEnvelope,
 	parseCollabLink,
 	rewriteEnvelopePeer,
@@ -57,6 +58,58 @@ it("formats view links and splits full links into key and write token", () => {
 			const link = formatCollabLink(relay, roomId, KEY, token);
 			expect(parseCollabLink(link)).toEqual(parsed(relay, roomId, token));
 		}
+	}
+});
+
+it("round-trips the local relay through the explicit relay form, also behind the default relay", () => {
+	const link = formatCollabLink(DEFAULT_RELAY_URL, ROOM, KEY, undefined, "ws://127.0.0.1:7467");
+	expect(link.startsWith("my.omp.sh/r/")).toBe(true);
+	expect(link.endsWith("?local=127.0.0.1:7467")).toBe(true);
+	const result = parseCollabLink(link);
+	if ("error" in result) throw new Error(result.error);
+	expect(result.wsUrl).toBe(`${DEFAULT_RELAY_URL}/r/${ROOM}`);
+	expect(result.localWsUrl).toBe(`ws://127.0.0.1:7467/r/${ROOM}`);
+	expect(result.key).toEqual(KEY);
+});
+
+it("finds the local relay in a web deep link and leaves links without one alone", () => {
+	const withLocal = parseCollabLink(
+		`https://my.omp.sh/#${formatCollabLink(DEFAULT_RELAY_URL, ROOM, KEY, undefined, "ws://localhost:9000")}`,
+	);
+	if ("error" in withLocal) throw new Error(withLocal.error);
+	expect(withLocal.localWsUrl).toBe(`ws://localhost:9000/r/${ROOM}`);
+	const plain = parseCollabLink(formatCollabLink(DEFAULT_RELAY_URL, ROOM, KEY));
+	if ("error" in plain) throw new Error(plain.error);
+	expect(plain.localWsUrl).toBeUndefined();
+});
+
+it("drops a local relay that is not loopback instead of connecting out to it", () => {
+	for (const local of ["evil.example.com:7467", "127.0.0.1", "127.0.0.1:7467/x", "user@127.0.0.1:7467"]) {
+		const result = parseCollabLink(`my.omp.sh/r/${BARE}?local=${local}`);
+		if ("error" in result) throw new Error(result.error);
+		expect(result.localWsUrl).toBeUndefined();
+		expect(result.wsUrl).toBe(`${DEFAULT_RELAY_URL}/r/${ROOM}`);
+	}
+});
+
+it("refuses to format a link around a non-loopback local relay", () => {
+	expect(() => formatCollabLink(DEFAULT_RELAY_URL, ROOM, KEY, undefined, "ws://evil.example.com:7467")).toThrow();
+});
+
+it("normalizes only loopback hosts with an explicit port", () => {
+	expect(normalizeLocalRelayUrl("ws://127.0.0.1:7467")).toBe("ws://127.0.0.1:7467");
+	expect(normalizeLocalRelayUrl("http://localhost:7467/")).toBe("ws://localhost:7467");
+	expect(normalizeLocalRelayUrl("127.0.0.1:7467")).toBe("ws://127.0.0.1:7467");
+	expect(normalizeLocalRelayUrl("ws://[::1]:7467")).toBe("ws://[::1]:7467");
+	for (const rejected of [
+		"wss://127.0.0.1:7467",
+		"ws://127.0.0.1",
+		"ws://192.168.1.5:7467",
+		"ws://127.0.0.1:7467/r/x",
+		"ws://127.0.0.1.evil.com:7467",
+		"",
+	]) {
+		expect(normalizeLocalRelayUrl(rejected)).toBeNull();
 	}
 });
 

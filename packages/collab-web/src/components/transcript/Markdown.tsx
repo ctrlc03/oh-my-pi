@@ -1,9 +1,13 @@
 import type { Token } from "@oh-my-pi/pi-utils/marked";
 import { Marked } from "@oh-my-pi/pi-utils/marked";
 import { listMayContinueAt } from "@oh-my-pi/pi-utils/marked-list";
-import type { ReactNode } from "react";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { type DiagramKind, diagramKindOf, isClosedFence } from "../../lib/diagrams";
+import { isRelativeLink, linkedFilePath } from "../../lib/file-viewer";
 import { escapeHtml } from "../../lib/format";
+import { DiagramFigure } from "../diagram/DiagramFigure";
 import { mathExtension } from "./math";
 
 function unescapeHtml(raw: string): string {
@@ -43,6 +47,17 @@ function unescapeHtml(raw: string): string {
 		}
 	});
 }
+/**
+ * A link to a file on the host: a path with no scheme (`ROADMAP.md`, `docs/a.md#usage`, `/abs/b.ts`). Not an in-page
+ * anchor (`#x`), and not anything carrying control characters, which a browser strips before reading the scheme.
+ */
+function isFileLink(href: string): boolean {
+	const trimmed = href.trim();
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is rejected
+	if (trimmed.startsWith("#") || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+	return linkedFilePath(trimmed) !== null;
+}
+
 function safeHref(href: string): string | null {
 	const trimmed = href.trim();
 	let protocol: string;
@@ -66,12 +81,34 @@ const md = new Marked({
 			if (cleaned === "") return "";
 			return escapeHtml(unescapeHtml(cleaned));
 		},
+		// Fenced and indented code, wrapped with a copy button handled by `onCopyClick`. `data-lang` is the header's label.
+		code({ text, lang, escaped, raw }) {
+			const language = /^\S*/.exec(lang ?? "")?.[0] ?? "";
+			const code = `${text.replace(/\n$/, "")}\n`;
+			const cls = language ? ` class="language-${escapeHtml(language)}"` : "";
+			// A closed diagram fence gets a placeholder that `MarkdownBody` replaces with the rendered diagram.
+			const kind = isClosedFence(raw) ? diagramKindOf(language, text) : null;
+			const diagram = kind === null ? "" : ` tr-diagram" data-diagram="${kind}`;
+			return `<div class="tr-code${diagram}" data-lang="${escapeHtml(language || "text")}"><pre><code${cls}>${escaped ? code : escapeHtml(code)}</code></pre><button type="button" class="tr-copy" aria-label="Copy code"></button></div>\n`;
+		},
 		link({ href, title, tokens }) {
 			const inner = this.parser.parseInline(tokens);
+			const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+			// A file on the host (`[ROADMAP.md](ROADMAP.md)`): the page has no such address, so a click opens it through
+			// the session instead (`MarkdownFileLinks`) of loading the app's own origin.
+			if (isFileLink(href)) {
+				return `<a href="#" class="tr-file-link" data-md-file="${escapeHtml(href)}"${titleAttr}>${inner}</a>`;
+			}
 			const url = safeHref(href);
 			if (url === null) return inner;
-			const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
 			return `<a href="${escapeHtml(url)}"${titleAttr} target="_blank" rel="noopener">${inner}</a>`;
+		},
+		// An image the document names relatively has no address the page can load; it is filled in by `MarkdownBody`
+		// when the document's owner can resolve it. Anything with a scheme (`https:`, `data:`) renders as marked does.
+		image({ href, title, text }) {
+			if (!isRelativeLink(href)) return false;
+			const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+			return `<img data-md-src="${escapeHtml(href)}" alt="${escapeHtml(text)}"${titleAttr}>`;
 		},
 	},
 	breaks: true,
@@ -86,9 +123,111 @@ function renderMarkdown(text: string): string {
 	}
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }): ReactNode {
+/**
+ * Opens the file a Markdown link names (its `href`, as the reply wrote it). Given where replies can reach the host's
+ * files (the session transcript); elsewhere a file link does nothing rather than load the app's own origin.
+ */
+export const MarkdownFileLinks = createContext<((href: string) => void) | undefined>(undefined);
+
+/**
+ * Delegated handler for the copy buttons the `code` renderer emits. Marks the
+ * button `data-copied` briefly so CSS can confirm the copy.
+ */
+function onCopyClick(e: MouseEvent<HTMLDivElement>): void {
+	const button = (e.target as Element).closest(".tr-copy");
+	const code = button?.parentElement?.querySelector("code");
+	if (!button || !code) return;
+	void navigator.clipboard?.writeText(code.textContent ?? "").then(() => {
+		button.setAttribute("data-copied", "");
+		setTimeout(() => button.removeAttribute("data-copied"), 1500);
+	});
+}
+
+interface DiagramMount {
+	kind: DiagramKind;
+	source: string;
+	/** The element the figure is portaled into, inside its fence's placeholder. */
+	host: HTMLElement;
+}
+
+/**
+ * Where an image the document names relatively can be read from: a URL the page may load (an object URL of the
+ * file's bytes), or null when the file cannot be shown. Only the Markdown viewer of a file gives one, since only it
+ * knows where the file is; everywhere else relative images stay as their alt text.
+ */
+export type ResolveImage = (href: string) => Promise<string | null>;
+
+export interface MarkdownProps {
+	text: string;
+	resolveImage?: ResolveImage;
+}
+
+/**
+ * The rendered markup of a block. The `code` renderer leaves a placeholder (the plain code block) for each
+ * closed diagram fence; once the markup is in the page, each placeholder gets a {@link DiagramFigure} portaled
+ * into it, which draws the diagram and falls back to that same code block when it cannot.
+ */
+function MarkdownBody({ html, resolveImage }: { html: string; resolveImage?: ResolveImage }): ReactNode {
+	const root = useRef<HTMLDivElement>(null);
+	const [mounts, setMounts] = useState<readonly DiagramMount[]>([]);
+	const openLink = useContext(MarkdownFileLinks);
+	const onClick = (e: MouseEvent<HTMLDivElement>): void => {
+		const link = (e.target as Element).closest<HTMLAnchorElement>("a[data-md-file]");
+		if (link) {
+			e.preventDefault();
+			openLink?.(link.dataset.mdFile ?? "");
+			return;
+		}
+		onCopyClick(e);
+	};
+	// React re-applies `innerHTML` whenever this object changes identity, which would wipe the portal hosts
+	// appended below on the re-render `setMounts` triggers.
+	const inner = useMemo(() => ({ __html: html }), [html]);
+	useLayoutEffect(() => {
+		const found: DiagramMount[] = [];
+		for (const node of root.current?.querySelectorAll<HTMLElement>(".tr-diagram[data-diagram]") ?? []) {
+			const kind = node.dataset.diagram === "excalidraw" ? "excalidraw" : "mermaid";
+			const host = document.createElement("div");
+			host.className = "tr-diagram-host";
+			node.append(host);
+			node.dataset.mounted = "";
+			found.push({ kind, source: node.querySelector("code")?.textContent ?? "", host });
+		}
+		setMounts(prev => (prev.length === 0 && found.length === 0 ? prev : found));
+	}, [html]);
+	// Relative images carry no `src` until the owner of the document says where to read them from.
+	useEffect(() => {
+		if (resolveImage === undefined) return;
+		let live = true;
+		for (const img of root.current?.querySelectorAll<HTMLImageElement>("img[data-md-src]") ?? []) {
+			void resolveImage(img.dataset.mdSrc ?? "").then(
+				url => {
+					if (!live) return;
+					if (url === null) img.dataset.broken = "";
+					else img.src = url;
+				},
+				() => {
+					if (live) img.dataset.broken = "";
+				},
+			);
+		}
+		return () => {
+			live = false;
+		};
+	}, [html, resolveImage]);
+	return (
+		<>
+			<div ref={root} className="tr-md" onClick={onClick} dangerouslySetInnerHTML={inner} />
+			{mounts.map((mount, i) =>
+				createPortal(<DiagramFigure kind={mount.kind} source={mount.source} />, mount.host, String(i)),
+			)}
+		</>
+	);
+}
+
+export const Markdown = memo(function Markdown({ text, resolveImage }: MarkdownProps): ReactNode {
 	const html = useMemo(() => renderMarkdown(text), [text]);
-	return <div className="tr-md" dangerouslySetInnerHTML={{ __html: html }} />;
+	return <MarkdownBody html={html} resolveImage={resolveImage} />;
 });
 
 /**

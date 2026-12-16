@@ -2,6 +2,17 @@
  * Layout: glass topbar, then one inset panel (transcript + docked composer)
  * with the agents rail framed beside it on the page background. */
 
+/* Sideways drags stay with the page's swipe gestures (drawers, blocks); scrolling and pinch-zoom stay the browser's.
+ * A scroll container ends its ancestors' touch-action, so the ones a swipe can start in carry it themselves. */
+.sh-app,
+.tr-root,
+.sh-rail,
+.sh-rail *,
+.sh-sidebar-dock,
+.sh-sidebar-dock * {
+	touch-action: pan-y pinch-zoom;
+}
+
 /* ---- app frame ---- */
 .sh-app {
 	position: relative;
@@ -21,8 +32,8 @@
 	inset: 0;
 	pointer-events: none;
 	background:
-		radial-gradient(60rem 28rem at 12% -10%, var(--ambient-a), transparent 70%),
-		radial-gradient(50rem 26rem at 95% -12%, var(--ambient-b), transparent 70%);
+		radial-gradient(64rem 30rem at 10% -12%, var(--ambient-a), transparent 70%),
+		radial-gradient(52rem 28rem at 96% -14%, var(--ambient-b), transparent 70%);
 }
 
 .sh-main {
@@ -30,11 +41,13 @@
 	display: flex;
 	gap: 0;
 	min-height: 0;
-	padding: 0 8px 8px;
+	padding: 0 max(8px, var(--safe-right)) 8px max(8px, var(--safe-left));
 	overflow: hidden;
 }
 
-/* The inset panel: one surface step off the page, hairline edge. */
+/* The conversation panel: an inset sheet one tone lighter than the page (the sidebar's tone), separated by that
+ * tone alone rather than a line, with a faint accent glow at the head. The border stays, transparent, so a focused
+ * split pane can still outline itself. */
 .sh-panel {
 	position: relative;
 	flex: 1;
@@ -43,24 +56,22 @@
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	background: var(--panel);
-	border: 1px solid var(--border);
-	border-radius: var(--radius-xl);
+	border: 1px solid transparent;
+	border-radius: calc(var(--radius-xl) + 4px);
+	background:
+		radial-gradient(70% 40% at 50% -8%, var(--ambient-a), transparent 75%) padding-box,
+		linear-gradient(var(--panel), var(--panel)) padding-box;
 	box-shadow: var(--shadow-card);
 	overflow: hidden;
 }
 
 .sh-transcript {
 	width: 100%;
-	max-width: 900px;
+	max-width: var(--chat-width);
 	flex: 1;
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-}
-
-.sh-panel[data-rail="true"] .sh-transcript {
-	max-width: 960px;
 }
 
 .sh-transcript > * {
@@ -68,9 +79,33 @@
 	min-height: 0;
 }
 
+/* A drag is over the conversation (`Composer` sets `data-drop`): the panel shows what dropping would do. Drawn as a
+ * pseudo-element so it needs no markup, and click-through so it never takes the drag's own events from what is below. */
+.sh-panel[data-drop]::after {
+	content: "Drop to attach";
+	position: absolute;
+	inset: 6px;
+	z-index: 40;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 12px;
+	border: 2px dashed var(--accent);
+	border-radius: var(--radius-lg);
+	background: var(--accent-soft);
+	color: var(--accent-soft-fg);
+	font: 600 14px / 1.3 var(--font-ui);
+	text-align: center;
+	pointer-events: none;
+}
+
+.sh-panel[data-drop="path"]::after {
+	content: "Drop to mention in your message";
+}
+
 /* Naked rail framed on the page background, like a sidebar. */
 .sh-rail {
-	width: 296px;
+	width: var(--sh-rail-w, 296px);
 	flex: none;
 	min-height: 0;
 	overflow-y: auto;
@@ -84,14 +119,205 @@
 	display: none;
 }
 
+/* Sessions sidebar: flush on the page background (no border, no card) beside the lighter inset panel, the way the
+ * conversation panel's tone is the only edge; a slide-over drawer below the dock breakpoint. */
+.sh-sidebar-dock {
+	width: var(--sh-sidebar-w, 272px);
+	flex: none;
+	min-height: 0;
+	margin-right: 8px;
+	display: flex;
+}
+
+.sh-sidebar-backdrop {
+	display: none;
+}
+
+.sh-sidebar {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+/* Start session on top, then the search field; the icon buttons live at the foot. */
+.sh-sidebar-top {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 4px 6px 10px 6px;
+}
+
+.sh-sidebar-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+/* The header toggle closes it where it docks, so the row only exists for Start session there. */
+.sh-sidebar-actions .sh-sidebar-close {
+	display: none;
+}
+
+@media (min-width: 1101px) {
+	.sh-sidebar-actions:not(:has(.sh-sidebar-new)) {
+		display: none;
+	}
+}
+
+/* The sidebar's resize line shows only when it is reached for: at rest the tone step is the edge. */
+.sh-splitter[data-pane-splitter="sidebar"]:not(:hover, :focus-visible, [data-dragging])::after {
+	background: transparent;
+}
+
+/* The one lead action: a soft accent gradient with a lit top edge, quieter than a solid primary button. The start
+ * screen's primary buttons share it. */
+.sh-btn.sh-sidebar-new {
+	flex: 1;
+	height: 38px;
+	font-size: 13.5px;
+}
+
+.sh-btn.sh-sidebar-new,
+.sh-connect .sh-btn-primary {
+	font-weight: 600;
+	color: var(--accent-fg);
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--accent-strong) 82%, var(--accent-fg)),
+		var(--accent-strong)
+	);
+	border-color: color-mix(in srgb, var(--accent-strong) 70%, transparent);
+	border-radius: var(--radius);
+	box-shadow:
+		0 1px 0 color-mix(in srgb, var(--accent-fg) 28%, transparent) inset,
+		0 1px 2px color-mix(in srgb, var(--accent-strong) 40%, transparent);
+}
+
+.sh-btn.sh-sidebar-new:hover:not(:disabled),
+.sh-connect .sh-btn-primary:hover:not(:disabled) {
+	color: var(--accent-fg);
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--accent-strong-hover) 82%, var(--accent-fg)),
+		var(--accent-strong-hover)
+	);
+	border-color: color-mix(in srgb, var(--accent-strong-hover) 70%, transparent);
+}
+
+.sh-sidebar-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 36px;
+	padding: 0 6px 0 11px;
+	color: var(--fg-faint);
+	background: color-mix(in srgb, var(--fg) 5%, transparent);
+	border-radius: var(--radius);
+	transition:
+		background 140ms ease-out,
+		box-shadow 140ms ease-out;
+}
+
+.sh-sidebar-search:hover {
+	background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+/* The field draws no ring of its own: the whole row lights up while it has focus. */
+.sh-sidebar-search:focus-within {
+	color: var(--fg-muted);
+	background: color-mix(in srgb, var(--fg) 7%, transparent);
+	box-shadow: 0 0 0 2px var(--ring-soft);
+}
+
+.sh-sidebar-search svg {
+	flex: none;
+}
+
+.sh-sidebar-search input {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	padding: 0;
+	font: inherit;
+	font-size: 13.5px;
+	color: var(--fg);
+	background: transparent;
+	border: 0;
+	outline: none;
+}
+
+.sh-sidebar-search input::placeholder {
+	color: var(--fg-faint);
+}
+
+.sh-sidebar-search-clear {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	color: var(--fg-muted);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.sh-sidebar-search-clear:hover {
+	color: var(--fg);
+	background: var(--hover);
+}
+
+@media (any-pointer: coarse) {
+	.sh-sidebar-search {
+		height: 44px;
+	}
+
+	/* Under 16px iOS zooms the page when the field takes focus. */
+	.sh-sidebar-search input {
+		font-size: 16px;
+	}
+
+	.sh-sidebar-search-clear {
+		width: 36px;
+		height: 36px;
+	}
+}
+
+.sh-sidebar-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 2px 4px 12px 6px;
+}
+
+/* The icon buttons share one quiet row, so six finger-sized targets still fit the narrow drawer. */
+.sh-sidebar-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 0;
+	padding: 6px 6px 4px;
+}
+
+.sh-sidebar-foot .sh-btn-icon {
+	flex: 1 1 0;
+	width: auto;
+}
+
 /* ---- shared controls ---- */
 .sh-btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
-	height: 30px;
-	padding: 0 12px;
+	height: 32px;
+	padding: 0 13px;
 	font-size: 13px;
 	font-weight: 500;
 	white-space: nowrap;
@@ -100,9 +326,10 @@
 	border: 1px solid var(--border-strong);
 	border-radius: var(--radius);
 	transition:
-		background 120ms ease-out,
-		color 120ms ease-out,
-		border-color 120ms ease-out,
+		background 140ms ease-out,
+		color 140ms ease-out,
+		border-color 140ms ease-out,
+		box-shadow 140ms ease-out,
 		transform 120ms ease-out;
 }
 
@@ -120,17 +347,22 @@
 	cursor: default;
 }
 
-/* Primary = inverse ink: the one lead action of a surface. */
+/* Primary = solid accent: the one lead action of a surface. */
 .sh-btn-primary {
-	color: var(--fg-inverse);
-	background: var(--fg);
+	color: var(--accent-fg);
+	background: var(--accent-strong);
 	border-color: transparent;
+	box-shadow: var(--shadow-accent);
 }
 
 .sh-btn-primary:hover:not(:disabled) {
-	color: var(--fg-inverse);
-	background: color-mix(in srgb, var(--fg) 86%, transparent);
+	color: var(--accent-fg);
+	background: var(--accent-strong-hover);
 	border-color: transparent;
+}
+
+.sh-btn-primary:disabled {
+	box-shadow: none;
 }
 
 .sh-btn-stop {
@@ -164,13 +396,13 @@
 	background: var(--selected);
 }
 
-/* ---- theme toggle (system / light / dark) ---- */
-.sh-theme-toggle {
+/* ---- settings button (header, connect screen) ---- */
+.sh-settings-toggle {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 30px;
-	height: 30px;
+	width: 32px;
+	height: 32px;
 	flex-shrink: 0;
 	border: 1px solid transparent;
 	border-radius: var(--radius);
@@ -182,7 +414,7 @@
 		background 120ms ease;
 }
 
-.sh-theme-toggle:hover {
+.sh-settings-toggle:hover {
 	color: var(--fg);
 	background: var(--hover);
 }
@@ -191,22 +423,32 @@
 	position: absolute;
 	top: -3px;
 	right: -3px;
-	min-width: 15px;
-	height: 15px;
+	min-width: 16px;
+	height: 16px;
 	padding: 0 4px;
-	font: 600 9.5px / 15px var(--font-mono);
+	font: 600 10px / 16px var(--font-mono);
 	text-align: center;
 	color: var(--accent-fg);
-	background: var(--accent-gradient);
+	background: var(--accent-strong);
 	border-radius: 999px;
+	box-shadow: 0 0 0 2px var(--bg);
+}
+
+.sh-badge-dot {
+	min-width: 9px;
+	width: 9px;
+	height: 9px;
+	padding: 0;
+	background: var(--warn);
+	box-shadow: 0 0 0 2px var(--bg);
 }
 
 .sh-chip {
 	display: inline-flex;
 	align-items: center;
 	height: 22px;
-	padding: 0 8px;
-	font: 400 11.5px / 1 var(--font-mono);
+	padding: 0 9px;
+	font: 500 11.5px / 1 var(--font-ui);
 	color: var(--fg-muted);
 	background: var(--bg-raised);
 	border: 1px solid var(--border);
@@ -249,30 +491,36 @@
 	justify-content: space-between;
 	gap: 12px;
 	min-height: var(--topbar-h);
-	padding: 8px 12px 8px 16px;
-	padding-top: calc(8px + env(safe-area-inset-top, 0px));
-	background: color-mix(in srgb, var(--bg) 72%, transparent);
-	backdrop-filter: blur(14px) saturate(160%);
-	-webkit-backdrop-filter: blur(14px) saturate(160%);
+	padding: calc(8px + var(--safe-top)) max(12px, var(--safe-right)) 8px max(16px, var(--safe-left));
+	/* No bar of its own: the header sits on the canvas, so it needs neither a tint nor a blur. */
+	background: transparent;
 }
 
 .sh-header-left {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	min-width: 0;
 }
 
 .sh-header-right {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 4px;
 	flex: none;
+}
+
+/* One size for every icon button in the bar, wherever it came from (sidebar toggle, Top bar choices, ⋯). */
+.sh-header .sh-btn-icon,
+.sh-header .sh-settings-toggle {
+	width: 34px;
+	height: 34px;
 }
 
 .sh-title {
 	font-size: 14px;
-	font-weight: 500;
+	font-weight: 600;
+	letter-spacing: -0.005em;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -288,7 +536,63 @@
 	min-width: 0;
 }
 
-/* Connection status pill: dot + word. */
+/* With a pointer the path steps back until the bar is hovered or focused; the title block's tooltip and the
+ * session sheet always carry it, and a phone draws it under the name. */
+@media (hover: hover) and (min-width: 641px) {
+	.sh-cwd {
+		opacity: 0;
+		transition: opacity 160ms var(--ease-out);
+	}
+
+	.sh-header:hover .sh-cwd,
+	.sh-header:focus-within .sh-cwd {
+		opacity: 1;
+	}
+}
+
+/* Title + cwd: one tap target that opens the session sheet. Inline on wide
+ * screens, stacked two-line on phones. */
+.sh-title-block {
+	position: relative;
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	min-width: 0;
+	margin-left: -6px;
+	padding: 6px 8px;
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius);
+	transition: background 120ms ease-out;
+}
+
+.sh-title-block:hover {
+	background: var(--hover);
+}
+
+/* The hit area grows to a finger without growing the visible hover patch. */
+@media (any-pointer: coarse) {
+	.sh-title-block::after {
+		content: "";
+		position: absolute;
+		inset: -8px 0;
+	}
+}
+
+.sh-title-sub {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.sh-mobile-only {
+	display: none;
+}
+
+/* Connection: live is a quiet dot (its word stays for screen readers); anything else grows into a tinted pill with
+ * the word, so a problem reads at a glance without a border. */
 .sh-status {
 	display: inline-flex;
 	align-items: center;
@@ -297,11 +601,64 @@
 	padding: 0 10px 0 9px;
 	font-size: 12px;
 	font-weight: 500;
-	color: var(--fg-muted);
-	background: var(--bg-raised);
-	border: 1px solid var(--border);
+	color: var(--fg);
+	background: color-mix(in srgb, var(--warn) 14%, transparent);
 	border-radius: 999px;
 	white-space: nowrap;
+}
+
+.sh-status-ended {
+	background: color-mix(in srgb, var(--err) 14%, transparent);
+}
+
+.sh-status-live {
+	position: relative;
+	gap: 0;
+	padding: 0 8px;
+	background: transparent;
+}
+
+.sh-status-live .sh-status-label {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* Glanceable detail (a read-only guest's model, the context meter, the people): shown while the pointer or keyboard
+ * is in the bar, and a context meter past 80% always. The session sheet lists all of it, and a touch screen has no
+ * hover, so it keeps only the warning. */
+.sh-header-glance {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	/* Leftmost, so the connection dot sits against the buttons whether or not the detail is showing. */
+	order: -1;
+	margin-right: 6px;
+}
+
+@media (hover: hover) {
+	.sh-header-glance > * {
+		opacity: 0;
+		transition: opacity 160ms var(--ease-out);
+	}
+
+	.sh-header:hover .sh-header-glance > *,
+	.sh-header:focus-within .sh-header-glance > * {
+		opacity: 1;
+	}
+}
+
+@media (hover: none) {
+	.sh-header-glance > :not(.sh-gauge-warn) {
+		display: none;
+	}
+}
+
+.sh-header-glance > .sh-gauge-warn {
+	opacity: 1;
 }
 
 .sh-gauge {
@@ -371,6 +728,21 @@
 	border-color: var(--accent);
 }
 
+/* In the bar the meter and the people are quiet marks, not pills; the session sheet keeps the bordered look. */
+.sh-header .sh-gauge {
+	padding: 0 4px;
+	background: transparent;
+	border-color: transparent;
+}
+
+.sh-header .sh-avatar {
+	border-color: transparent;
+}
+
+.sh-header .sh-avatar-host {
+	background: var(--accent-soft);
+}
+
 .sh-dot {
 	position: relative;
 	flex: none;
@@ -404,52 +776,112 @@
 	background: var(--err);
 }
 
-/* ---- composer (docked card at the panel foot) ---- */
+/* ---- composer (one glass card docked flush to the panel foot: task line, chips, field, toolbar) ---- */
 .sh-composer {
+	/* Edge of a round toolbar button: a full finger on touch screens. */
+	--hit: 36px;
+	/* The card's gutter; the task line bleeds through it to the card's edges. */
+	--card-pad: 10px;
 	width: 100%;
-	max-width: 900px;
-	padding: 0 16px 16px;
-	padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+	max-width: var(--chat-width);
+	padding: 0 var(--chat-inset);
+}
+
+@media (any-pointer: coarse) {
+	.sh-composer {
+		--hit: 44px;
+	}
+}
+
+/* The card rests on the panel's bottom edge with only its top corners rounded, so the panel's own clip finishes
+ * the shape. The home-indicator inset is padding inside it, which keeps the glass running to the screen edge. */
+.sh-composer-card {
+	container: composer / inline-size;
+	display: flex;
+	flex-direction: column;
+	padding: 0 var(--card-pad) calc(var(--card-pad) + var(--safe-bottom));
+	border: 1px solid transparent;
+	border-bottom: 0;
+	border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+	background:
+		linear-gradient(var(--glass), var(--glass)) padding-box,
+		linear-gradient(180deg, var(--edge-top), var(--edge-bottom) 60%) border-box;
+	backdrop-filter: blur(18px) saturate(150%);
+	-webkit-backdrop-filter: blur(18px) saturate(150%);
+	/* The panel is flush below, so the card's lift is cast upward. */
+	box-shadow: 0 -10px 30px -14px color-mix(in srgb, var(--fg) 22%, transparent);
+	transition: box-shadow 180ms ease-out;
+}
+
+/* Focus lights the card's edge rather than haloing it: a calm card reads as one surface even while typing. */
+.sh-composer-card:focus-within {
+	box-shadow:
+		0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+		0 -10px 30px -14px color-mix(in srgb, var(--fg) 22%, transparent);
+}
+
+/* Status rows above the field (queued messages, attachments, voice, a stash note) take their space from the top,
+ * so the field below them keeps one rhythm whether they are there or not. */
+.sh-composer-card > .sh-followups,
+.sh-composer-card > .sh-attachments,
+.sh-composer-card > .sh-voice,
+.sh-composer-card > .sh-stash-note {
+	padding-top: 12px;
+	padding-bottom: 0;
+}
+
+.sh-composer-card > .sh-stash-note {
+	padding-inline: 4px;
 }
 
 .sh-composer-inner {
-	display: flex;
-	align-items: flex-end;
-	gap: 8px;
-	padding: 8px 8px 8px 12px;
-	border-radius: var(--radius-lg);
-	border: 1px solid transparent;
-	background:
-		linear-gradient(var(--bg-raised), var(--bg-raised)) padding-box,
-		linear-gradient(180deg, var(--edge-top), var(--edge-bottom) 60%) border-box;
-	box-shadow: var(--shadow-card);
-	transition: box-shadow 160ms ease-out;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	grid-template-areas:
+		"input input input"
+		"attach tools actions";
+	align-items: center;
+	gap: 6px 8px;
+	padding: 12px 0 0;
 }
 
-.sh-composer-inner:focus-within {
-	box-shadow:
-		0 0 0 3px var(--ring-soft),
-		var(--shadow-card);
+/* The chips already open the card's space above the field. */
+.sh-composer-card > .sh-quick + .sh-composer-inner {
+	padding-top: 4px;
 }
 
 .sh-composer-input {
-	flex: 1;
+	grid-area: input;
 	min-width: 0;
-	padding: 5px 0;
-	font-size: 14px;
-	line-height: 20px;
+	min-height: 44px;
+	padding: 2px 6px;
+	font-size: calc(15px * var(--reading-scale));
+	line-height: calc(22px * var(--reading-scale));
 	color: var(--fg);
 	background: transparent;
 	border: 0;
 	resize: none;
 }
 
+/* One line, ellipsized: a wrapped placeholder spills past the one-row field on narrow phones. */
 .sh-composer-input::placeholder {
-	color: var(--fg-faint);
+	color: color-mix(in srgb, var(--fg-muted) 80%, transparent);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
+/* A disabled field (watching, ended) keeps its hint readable: the placeholder is all it has to say. */
 .sh-composer-input:disabled {
-	opacity: 0.55;
+	color: var(--fg-muted);
+	cursor: not-allowed;
+}
+
+/* A read-only link has no toolbar: the field stands alone as one slim row. */
+.sh-composer-readonly .sh-composer-inner {
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-areas: "input";
+	padding: 6px 0 0;
 }
 
 .sh-composer-input:focus-visible {
@@ -457,27 +889,608 @@
 }
 
 .sh-composer-actions {
+	grid-area: actions;
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	flex: none;
 }
 
-.sh-composer-ask {
+/* A toolbar that outgrows its row (voice, steer, stop and queue badge together) wraps instead of overflowing the card. */
+.sh-composer-inner .sh-composer-actions {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+/* Round icon actions in the toolbar; the send button is the one solid accent. */
+.sh-composer-actions .sh-btn {
+	height: var(--hit);
+	border-radius: 999px;
+}
+
+.sh-composer-actions .sh-btn-icon,
+.sh-composer-actions .sh-btn-primary {
+	width: var(--hit);
+	padding: 0;
+}
+
+.sh-composer-actions .sh-btn-primary .sh-btn-label {
+	display: none;
+}
+
+/* An idle send button stays legible: a neutral disc with a muted arrow, not a faded copy of the accent one. */
+.sh-composer-actions .sh-btn-primary:disabled {
+	color: var(--fg-muted);
+	background: var(--selected);
+	border-color: transparent;
+	opacity: 1;
+}
+
+/* Attach, sketch and stash: the left edge of the toolbar. */
+.sh-composer-attach {
+	grid-area: attach;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.sh-composer-attach .sh-btn {
+	width: var(--hit);
+	height: var(--hit);
+	border-radius: 999px;
+}
+
+/* Model, thinking, profile and per-message pills beside them. */
+.sh-composer-tools {
+	grid-area: tools;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	/* Pills that still do not fit scroll sideways instead of running under the actions. */
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.sh-composer-tools::-webkit-scrollbar {
+	display: none;
+}
+
+.sh-pill {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	height: 32px;
+	padding: 0 12px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--fg-muted);
+	background: var(--hover);
+	border: 1px solid transparent;
+	border-radius: 999px;
+	transition:
+		background 140ms ease-out,
+		color 140ms ease-out,
+		border-color 140ms ease-out;
+}
+
+.sh-pill:hover:not(:disabled),
+.sh-pill[aria-expanded="true"] {
+	color: var(--accent-soft-fg);
+	background: var(--accent-soft);
+	border-color: transparent;
+}
+
+.sh-pill:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.sh-pill svg {
+	flex: none;
+}
+
+.sh-pill-text {
+	min-width: 0;
+	max-width: 18ch;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+/* Only the model name gives way when a busy toolbar needs the room. */
+.sh-pill.sh-pill-model {
+	flex: 0 1 auto;
+	min-width: 88px;
+}
+
+/* A finger-sized pill would crowd the toolbar: keep it slim and widen only its hit area to 44px. */
+@media (any-pointer: coarse) {
+	.sh-pill {
+		height: 36px;
+	}
+
+	.sh-pill::after {
+		content: "";
+		position: absolute;
+		inset: -4px -2px;
+	}
+}
+
+/* Per-message model pill: an icon until a model is picked for the next message, then accented until it is sent. */
+.sh-pill-icon {
+	width: 32px;
+	justify-content: center;
+	padding: 0;
+}
+
+@media (any-pointer: coarse) {
+	.sh-pill-icon {
+		width: 36px;
+	}
+}
+
+.sh-pill-once {
+	color: var(--accent-soft-fg);
+	background: var(--accent-soft);
+	border-color: transparent;
+}
+
+/* ---- voice input (status line at the top of the composer card, mic button in its actions) ---- */
+.sh-voice {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 4px 8px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+}
+
+.sh-voice-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.sh-voice-actions {
+	display: flex;
+	gap: 6px;
+	flex: none;
+}
+
+.sh-voice-error {
+	color: var(--err);
+}
+
+.sh-voice-time {
+	font-variant-numeric: tabular-nums;
+	color: var(--fg);
+}
+
+.sh-voice-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--err);
+	animation: pulse 1.2s ease-in-out infinite;
+}
+
+.sh-voice-btn-rec {
+	color: var(--err);
+	background: color-mix(in srgb, var(--err) 12%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.sh-voice-dot {
+		animation: none;
+	}
+}
+
+/* ---- quick replies (ghost pills inside the composer card, above the field) ---- */
+.sh-quick {
+	display: grid;
+	gap: 8px;
+	padding-bottom: 8px;
+}
+
+/* The chips scroll sideways in one row. */
+.sh-quick-bar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.sh-quick-row {
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	gap: 6px;
+	overflow-x: auto;
+	scrollbar-width: none;
+	overscroll-behavior-x: contain;
+	-webkit-overflow-scrolling: touch;
+}
+
+.sh-quick-row::-webkit-scrollbar {
+	display: none;
+}
+
+.sh-quick-editing .sh-quick-row {
+	flex-wrap: wrap;
+	overflow: visible;
+}
+
+.sh-quick-chip {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	max-width: calc(var(--view-w) * 0.7);
+	height: 34px;
+	padding: 0 14px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--fg-muted);
+	background: var(--glass);
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	transition:
+		background 140ms ease-out,
+		color 140ms ease-out,
+		border-color 140ms ease-out;
+}
+
+.sh-quick-chip:hover:not(:disabled),
+.sh-quick-chip:active:not(:disabled) {
+	color: var(--accent-soft-fg);
+	background: var(--accent-soft);
+	border-color: transparent;
+}
+
+.sh-quick-chip:disabled {
+	opacity: 0.45;
+}
+
+@media (any-pointer: coarse) {
+	.sh-quick-chip {
+		height: 44px;
+	}
+
+	.sh-quick-remove {
+		width: 36px;
+		height: 36px;
+	}
+
+	.sh-quick-change {
+		align-self: stretch;
+	}
+
+	.sh-quick-add .sh-btn-icon {
+		min-width: 44px;
+		min-height: 44px;
+	}
+}
+
+/* Inside the composer the chips are suggestions, not controls: a hairline outline on no fill, which sets them apart
+ * from the tone-filled pills below and keeps the field the loudest thing in the card. They appear only for an empty
+ * draft and an idle agent, easing in rather than popping. */
+.sh-composer-card > .sh-quick {
+	padding: 12px 0 0;
+	animation: sh-quick-in 200ms var(--ease-out) backwards;
+}
+
+.sh-quick-bar .sh-quick-chip {
+	position: relative;
+	height: 30px;
+	padding: 0 12px;
+	background: transparent;
+	border-color: var(--border);
+}
+
+@media (any-pointer: coarse) {
+	/* A 36px pill with a 44px hit area; the row's block padding leaves the hit area room inside its scroll clip. */
+	.sh-composer-card > .sh-quick {
+		padding-top: 8px;
+	}
+
+	.sh-quick-bar .sh-quick-row {
+		padding-block: 4px;
+	}
+
+	.sh-quick-bar .sh-quick-chip {
+		height: 36px;
+	}
+
+	.sh-quick-bar .sh-quick-chip::after {
+		content: "";
+		position: absolute;
+		inset: -4px -2px;
+	}
+}
+
+@keyframes sh-quick-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.sh-composer-card > .sh-quick {
+		animation: none;
+	}
+}
+
+.sh-quick-chip-edit {
+	padding-right: 4px;
+	color: var(--fg);
+}
+
+.sh-quick-text {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.sh-quick-remove {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	color: var(--fg-faint);
+	background: transparent;
+	border: 0;
+	border-radius: 999px;
+}
+
+.sh-quick-remove:hover {
+	color: var(--err);
+	background: var(--hover);
+}
+
+/* Edit mode: the chip text is a button that loads the prompt into the field below. */
+.sh-quick-change {
+	padding: 0;
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	background: transparent;
+	border: 0;
+}
+
+.sh-quick-chip-changing {
+	border-color: var(--ring);
+}
+
+.sh-quick-add {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.sh-quick-add .sh-input {
+	flex: 1;
+	min-width: 0;
+}
+
+/* ---- image attachments (thumbnails at the top of the composer card) ---- */
+.sh-attachments {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding-bottom: 8px;
+}
+
+.sh-attachment {
+	position: relative;
+	width: 56px;
+	height: 56px;
+	flex: none;
+}
+
+.sh-attachment img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.sh-attachment-remove {
+	position: absolute;
+	top: -6px;
+	right: -6px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	color: var(--fg-inverse);
+	background: var(--fg);
+	border: 2px solid var(--bg);
+	border-radius: 999px;
+}
+
+/* Visible disc stays small; on touch screens the hit area grows to a finger. */
+@media (any-pointer: coarse) {
+	.sh-attachment-remove::after,
+	.sh-file-remove::after {
+		content: "";
+		position: absolute;
+		inset: -11px;
+	}
+}
+
+.sh-attachments-error {
+	font-size: 12.5px;
+	color: var(--err);
+}
+
+/* File attachments are chips beside the image thumbnails; queued follow-ups stack above them, one line each. */
+.sh-file-chip,
+.sh-followup {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	max-width: 100%;
+	height: 30px;
+	padding: 0 4px 0 10px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+	background: var(--bg-raised);
+	border: 1px solid var(--border);
+	border-radius: 999px;
+}
+
+.sh-file-chip svg:first-child,
+.sh-followup svg:first-child {
+	flex: none;
+}
+
+.sh-file-name,
+.sh-followup-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sh-file-name {
+	max-width: 220px;
+	color: var(--fg);
+}
+
+.sh-file-size {
+	flex: none;
+	font: 400 11px / 1 var(--font-mono);
+	color: var(--fg-faint);
+}
+
+.sh-followup-label {
+	flex: none;
+	white-space: nowrap;
+	color: var(--fg-faint);
+}
+
+.sh-followup-text {
+	flex: 0 1 auto;
+	color: var(--fg);
+}
+
+.sh-file-remove,
+.sh-followup-remove {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	color: var(--fg-muted);
+	background: transparent;
+	border: 0;
+	border-radius: 999px;
+}
+
+.sh-file-remove:hover,
+.sh-followup-remove:hover {
+	color: var(--fg);
+	background: var(--hover);
+}
+
+.sh-followups {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+	padding-bottom: 8px;
+	/* A long queue scrolls instead of pushing the field off screen. */
+	max-height: min(calc(var(--view-h) * 0.32), 260px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+/* "After turn" / "Steer" is a round icon beside send; Stop keeps its word while the card has room. */
+.sh-composer-actions .sh-btn-after {
+	width: var(--hit);
+	padding: 0;
+}
+
+@container composer (max-width: 520px) {
+	.sh-composer-actions .sh-btn-stop {
+		width: var(--hit);
+		padding: 0;
+	}
+
+	.sh-btn-stop .sh-btn-label {
+		display: none;
+	}
+}
+
+/* The question and its choices scroll inside the panel: a long ask (descriptions, a "Next →" or "Done selecting"
+ * choice last) must not push its last choices or the actions past the bottom of a phone screen. */
+.sh-composer-ask .sh-composer-card {
+	gap: 10px;
+	max-height: calc((var(--viewport-height, var(--view-h)) - var(--topbar-h) - var(--safe-top)) * 0.8);
+}
+
+.sh-ask-body {
 	display: grid;
 	gap: 10px;
-	max-height: 100%;
-	overflow-y: auto;
+	min-height: 0;
 	padding-top: 12px;
-	border-top: 1px solid var(--border);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+/* An editor ask's field is a tinted well inside the card, since the card itself now holds more than the field. */
+.sh-ask-body .sh-composer-inner {
+	padding: 6px 8px;
+	background: var(--hover);
+	border-radius: var(--radius-lg);
+}
+
+.sh-composer-ask .sh-composer-card > :not(.sh-ask-body) {
+	flex: none;
 }
 
 .sh-ask-title {
+	display: grid;
+	gap: 4px;
 	width: 100%;
-	font-size: 14px;
-	font-weight: 550;
 	color: var(--fg);
+}
+
+.sh-ask-headline {
+	font-size: 14px;
+	font-weight: 600;
 	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.sh-ask-detail {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 8px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+}
+
+.sh-ask-detail-value {
+	min-width: 0;
+	font: 400 12.5px / 1.4 var(--font-mono);
+	color: var(--fg);
+	overflow-wrap: anywhere;
 }
 
 .sh-ask-options {
@@ -535,19 +1548,43 @@
 	color: var(--fg-muted);
 }
 
+/* `grid-area: auto`: the toolbar rule it shares a class with names an area, which would add a column to the prompt's grid. */
 .sh-ask-actions {
+	grid-area: auto;
 	justify-content: flex-end;
 	width: 100%;
+}
+
+.sh-approval-row {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: 6px;
+}
+
+.sh-approval-allow .sh-ask-option-marker {
+	color: var(--ok);
+}
+
+.sh-approval-deny .sh-ask-option-marker {
+	color: var(--err);
+}
+
+.sh-approval-choice:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
 }
 
 .sh-queued {
 	display: inline-flex;
 	align-items: center;
-	height: 22px;
-	padding: 0 8px;
-	font: 400 11.5px / 1 var(--font-mono);
-	color: var(--accent);
-	background: var(--accent-muted);
+	gap: 4px;
+	height: 28px;
+	padding: 0 10px;
+	font-size: 12.5px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	color: var(--accent-soft-fg);
+	background: var(--accent-soft);
 	border-radius: 999px;
 	white-space: nowrap;
 }
@@ -555,9 +1592,12 @@
 /* ---- banners ---- */
 .sh-banner {
 	position: fixed;
-	top: calc(var(--topbar-h) + 10px);
-	left: 50%;
-	transform: translateX(-50%);
+	top: calc(var(--topbar-h) + var(--safe-top) + 10px);
+	right: 0;
+	left: 0;
+	width: max-content;
+	max-width: calc(var(--view-w) - 32px);
+	margin-inline: auto;
 	z-index: 50;
 	display: flex;
 	align-items: center;
@@ -582,6 +1622,13 @@
 	border-radius: 50%;
 	background: var(--warn);
 	animation: pulse 1.2s ease-in-out infinite;
+}
+
+/* The header's status chip carries the connection state wherever it shows; the banner is for phones. */
+@media (min-width: 641px) {
+	.sh-banner:not(.sh-banner-progress) {
+		display: none;
+	}
 }
 
 .sh-ended {
@@ -639,6 +1686,12 @@
 	gap: 8px;
 	max-width: 340px;
 	margin-left: auto;
+	/* Toasts float over the composer: only the dismissable (error) ones take taps. */
+	pointer-events: none;
+}
+
+.sh-toast-error {
+	pointer-events: auto;
 }
 
 .sh-toast {
@@ -699,17 +1752,58 @@
 	color: var(--fg);
 }
 
+/* ---- app update ---- */
+.sh-update {
+	position: fixed;
+	top: calc(12px + var(--safe-top));
+	left: 50%;
+	/* Above an open sheet and its backdrop (70, 71): the notice that a lazy chunk is gone shows inside a sheet. */
+	z-index: 72;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: max-content;
+	max-width: calc(var(--view-w) - 32px);
+	padding: 8px 8px 8px 14px;
+	font-size: 12.5px;
+	color: var(--fg);
+	background: var(--glass);
+	backdrop-filter: blur(16px) saturate(160%);
+	-webkit-backdrop-filter: blur(16px) saturate(160%);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-overlay);
+	transform: translateX(-50%);
+}
+
+.sh-update-reload {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+@media (any-pointer: coarse) {
+	.sh-update-reload {
+		height: 44px;
+	}
+}
+
 /* ---- connect screen ---- */
+/* The start screen has the app's frame: the top bar on the page background, then one lighter inset panel that holds
+ * the centred content. */
 .sh-connect {
 	position: relative;
 	height: 100%;
 	display: grid;
-	grid-template-rows: auto 1fr;
+	grid-template-rows: auto minmax(0, 1fr);
+	/* Pinned to the viewport like `.sh-app`: an implicit `auto` column grows to
+	 * the min-content of nowrap session titles and pushes the cards off-screen. */
+	grid-template-columns: minmax(0, 1fr);
 	background: var(--bg);
-	padding: 12px 16px 16px;
-	padding-top: calc(12px + env(safe-area-inset-top, 0px));
-	padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-	overflow-y: auto;
+	padding: 4px max(8px, var(--safe-right)) max(8px, var(--safe-bottom)) max(8px, var(--safe-left));
+	padding-top: calc(4px + var(--safe-top));
+	overflow: hidden;
 }
 
 .sh-connect-top {
@@ -717,26 +1811,114 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	height: 36px;
+	height: 48px;
+	padding: 0 8px;
 }
 
-.sh-connect-card {
+.sh-connect-tools {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.sh-connect-panel {
 	position: relative;
-	align-self: center;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	padding: 40px 24px 48px;
+	overflow-y: auto;
+	border-radius: calc(var(--radius-xl) + 4px);
+	background: radial-gradient(70% 40% at 50% -8%, var(--ambient-a), transparent 75%), var(--panel);
+	box-shadow: var(--shadow-card);
+}
+
+/* The greeting, the computers' cards (when any) and the join card, centred as one column. Auto margins centre it
+ * without cutting its top off when it is taller than the panel. */
+.sh-connect-stack {
+	position: relative;
 	justify-self: center;
-	width: 100%;
-	max-width: 420px;
-	margin-bottom: 8vh;
-	padding: 28px;
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
-	border: 1px solid transparent;
+	width: 100%;
+	max-width: 520px;
+	margin: auto 0;
+}
+
+.sh-home-head {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin-bottom: 12px;
+	animation: rise 420ms var(--ease-out) backwards;
+}
+
+.sh-home-title {
+	font-size: clamp(28px, 5vw, 40px);
+	font-weight: 700;
+	letter-spacing: -0.03em;
+	line-height: 1.1;
+	text-wrap: balance;
+}
+
+.sh-home-sub {
+	max-width: 52ch;
+	font-size: 15px;
+	line-height: 1.55;
+	color: var(--fg-muted);
+}
+
+/* Wide screens (iPad landscape, desktop): the computer cards and the join cards side by side
+ * instead of a narrow column in the middle. The first row is as tall as the cards beside the
+ * computers, so the join card never drifts down when the computers' column is the longer one. */
+@media (min-width: 900px) {
+	.sh-connect-stack:has(> .sh-connect-cards) {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-rows: auto auto 1fr;
+		align-items: start;
+		column-gap: 20px;
+		max-width: 960px;
+	}
+
+	.sh-connect-stack > .sh-home-head {
+		grid-column: 1 / -1;
+	}
+
+	.sh-connect-stack > .sh-connect-cards {
+		grid-column: 1;
+		grid-row: 2 / span 2;
+	}
+}
+
+/* One card per paired computer, with the way to add another beneath. */
+.sh-connect-cards,
+.sh-connect-add {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.sh-connect-add {
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.sh-connect-add > .sh-connect-card {
+	align-self: stretch;
+}
+
+/* A soft surface a few percent off the panel's tone: no border, no shadow. */
+.sh-connect-card {
+	position: relative;
+	width: 100%;
+	padding: 24px;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
 	border-radius: var(--radius-xl);
-	background:
-		linear-gradient(var(--bg-raised), var(--bg-raised)) padding-box,
-		linear-gradient(180deg, var(--edge-top), var(--edge-bottom) 45%) border-box;
-	box-shadow: var(--shadow-overlay);
+	background: color-mix(in srgb, var(--fg) 4%, var(--panel));
 	animation: rise 420ms var(--ease-out) backwards;
 }
 
@@ -748,7 +1930,7 @@
 }
 
 .sh-connect-title {
-	font-size: 22px;
+	font-size: 18px;
 	font-weight: 600;
 	letter-spacing: -0.02em;
 	line-height: 1.2;
@@ -835,8 +2017,7 @@
 	display: flex;
 	align-items: flex-start;
 	gap: 8px;
-	padding-top: 14px;
-	border-top: 1px solid var(--border);
+	padding-top: 4px;
 	font-size: 12px;
 	line-height: 1.5;
 	color: var(--fg-faint);
@@ -847,7 +2028,1340 @@
 	margin-top: 2px;
 }
 
+.sh-connect-quick {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: 1fr;
+	gap: 8px;
+}
+
+.sh-connect-quick .sh-btn {
+	height: 42px;
+	font-size: 14px;
+}
+
+/* Controls inside the cards: tinted fills instead of outlines, the join field a soft well. The lead action wears the
+ * same lit gradient as the sidebar's Start session (see .sh-sidebar-new). */
+.sh-connect .sh-btn:not(.sh-btn-primary, .sh-btn-icon, .sh-btn-stop) {
+	background: color-mix(in srgb, var(--fg) 6%, transparent);
+	border-color: transparent;
+}
+
+.sh-connect .sh-btn:not(.sh-btn-primary, .sh-btn-icon, .sh-btn-stop):hover:not(:disabled) {
+	background: color-mix(in srgb, var(--fg) 10%, transparent);
+	border-color: transparent;
+}
+
+.sh-connect-card .sh-input {
+	background: color-mix(in srgb, var(--fg) 5%, transparent);
+	border-color: transparent;
+}
+
+.sh-connect-card .sh-input:hover {
+	background: color-mix(in srgb, var(--fg) 7%, transparent);
+	border-color: transparent;
+}
+
+.sh-connect-card .sh-input:focus {
+	border-color: var(--ring);
+}
+
+/* The lists' meta lines use the interface face; the folder path is the only mono left. */
+.sh-connect .sh-recent-meta {
+	font: 400 12px / 1.4 var(--font-ui);
+}
+
+.sh-connect .sh-recent-cwd {
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+}
+
+/* ---- recent sessions ---- */
+.sh-recents {
+	gap: 6px;
+	padding: 18px 10px 10px;
+}
+
+/* Headings and notes sit in line with the rows' text, which is inset by the rows' own padding; the list itself
+ * needs no pull to the left, as the card's padding is already tight. */
+.sh-recents > .sh-recents-title,
+.sh-recents .sh-idle > .sh-recents-title {
+	padding: 0 10px;
+}
+
+.sh-recents > .sh-power,
+.sh-recents > .sh-companion-empty {
+	margin-inline: 10px;
+}
+
+.sh-recents .sh-recents-list {
+	margin: 0;
+}
+
+.sh-recents-title {
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--fg-muted);
+}
+
+.sh-recents-list {
+	display: flex;
+	flex-direction: column;
+	margin: 0 0 0 -8px;
+	padding: 0;
+	list-style: none;
+}
+
+.sh-recent {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.sh-recent-join {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	/* Stretched and capped (below): on iPad Safari a long title overflowed the row,
+	 * clipped with no ellipsis, instead of shrinking to the button's width. */
+	align-items: stretch;
+	gap: 2px;
+	min-height: 48px;
+	padding: 7px 8px;
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius);
+	transition: background 120ms ease-out;
+}
+
+.sh-recent-join > * {
+	max-width: 100%;
+}
+
+.sh-recent-join:hover,
+.sh-recent-join:active {
+	background: var(--hover);
+}
+
+.sh-recent-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	font-size: 14px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+/* Only the name gives way; chips, icons and spinners keep their size. */
+.sh-recent-title > * {
+	flex: none;
+}
+
+.sh-recent-title > .sh-recent-name {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.sh-recent-title svg {
+	color: var(--fg-faint);
+}
+
+.sh-recent-meta {
+	display: flex;
+	gap: 10px;
+	min-width: 0;
+	font: 400 11.5px / 1.4 var(--font-mono);
+	color: var(--fg-faint);
+	white-space: nowrap;
+}
+
+/* The path is the one meta item that shrinks (ellipsized below). */
+.sh-recent-meta > * {
+	flex: none;
+}
+
+.sh-recent-meta > .sh-recent-cwd,
+.sh-recent-cwd {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.sh-recent-join:disabled {
+	cursor: default;
+	opacity: 0.6;
+}
+
+.sh-recent-join[aria-current] {
+	opacity: 1;
+	background: var(--selected);
+}
+
+/* The sidebar's rows, calmer than the lists on the start screen: no lines between them, a wash under the pointer and a
+ * soft fill on the open session. The state is a word with a small dot only while the agent is working or waiting. */
+.sh-sidebar .sh-recents-list {
+	margin: 0;
+	gap: 1px;
+}
+
+.sh-sidebar .sh-recent {
+	gap: 0;
+	border-radius: var(--radius);
+	transition: background 120ms ease-out;
+}
+
+/* Zero-specificity scope, so the picked, lifted and swept fills of the organiser (session-org.css) still win. */
+:where(.sh-sidebar .sh-recent):hover {
+	background: var(--hover);
+}
+
+:where(.sh-sidebar .sh-recent):has(> .sh-recent-join[aria-current]) {
+	background: var(--selected);
+}
+
+.sh-sidebar .sh-recent-join {
+	min-height: 0;
+	padding: 8px 10px;
+	gap: 3px;
+	border-radius: var(--radius);
+}
+
+.sh-sidebar .sh-recent-join:hover,
+.sh-sidebar .sh-recent-join:active,
+.sh-sidebar .sh-recent-join[aria-current] {
+	background: transparent;
+}
+
+.sh-sidebar .sh-recent-meta {
+	gap: 8px;
+	font: 400 12px / 1.35 var(--font-ui);
+}
+
+/* The folder is in the row's tooltip and the session sheet; the list keeps to titles and states. */
+.sh-sidebar .sh-recent-cwd {
+	display: none;
+}
+
+.sh-sidebar .sh-host-state-busy::before,
+.sh-sidebar .sh-host-state-input::before {
+	content: "";
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 6px;
+	vertical-align: 1px;
+	border-radius: 50%;
+	background: currentColor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.sh-sidebar .sh-host-state-busy::before {
+		animation: pulse 1.6s ease-in-out infinite;
+	}
+}
+
+/* Row buttons (open beside, pin / snooze / settle) appear under a mouse pointer and stay out of the way otherwise;
+ * touch screens have no hover, so they stay in view there. */
+@media (hover: hover) and (pointer: fine) {
+	.sh-sidebar .sh-org-row > .sh-btn-icon {
+		width: 0;
+		min-width: 0;
+		overflow: hidden;
+		opacity: 0;
+		transition:
+			width 120ms ease-out,
+			opacity 120ms ease-out;
+	}
+
+	.sh-sidebar .sh-org-row:hover > .sh-btn-icon,
+	.sh-sidebar .sh-org-row:focus-within > .sh-btn-icon {
+		width: 30px;
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.sh-sidebar .sh-recent,
+	.sh-sidebar .sh-org-row > .sh-btn-icon {
+		transition: none;
+	}
+}
+
+.sh-sidebar .sh-recents-title {
+	font-size: 11.5px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	color: var(--fg-faint);
+}
+
+.sh-sidebar .sh-org-title {
+	padding: 0 10px;
+}
+
+.sh-sidebar .sh-switch-section .sh-recents-title {
+	font-size: 12.5px;
+	color: var(--fg-muted);
+}
+
+.sh-sidebar .sh-org-section {
+	gap: 2px;
+}
+
+/* ---- paired computer (companion) ---- */
+.sh-companion-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin: 0 0 4px;
+	padding: 0 4px 0 10px;
+}
+
+.sh-companion-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.sh-companion-head .sh-recents-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	font-size: 15px;
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.sh-companion-empty,
+.sh-companion-offline {
+	font-size: 13px;
+	color: var(--fg-muted);
+}
+
+.sh-companion-offline {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding-right: 4px;
+}
+
+/* Why the computer may drop offline: on battery, or not held awake. */
+.sh-power {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 10px 12px;
+	margin-bottom: 8px;
+	border-radius: var(--radius-lg);
+	background: color-mix(in srgb, var(--warn) 10%, transparent);
+	font-size: 12.5px;
+	line-height: 1.4;
+	color: var(--fg);
+}
+
+.sh-power svg {
+	flex: none;
+	margin-top: 1px;
+	color: var(--warn);
+}
+
+.sh-power-low {
+	background: color-mix(in srgb, var(--err) 12%, transparent);
+}
+
+.sh-power-low svg {
+	color: var(--err);
+}
+
+.sh-companion-people {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	flex: none;
+}
+
+.sh-host-state {
+	flex: none;
+	color: var(--fg-muted);
+}
+
+.sh-host-state-busy {
+	color: var(--accent);
+}
+
+.sh-host-state-input {
+	color: var(--warn);
+}
+
+.sh-spin {
+	animation: sh-spin 0.9s linear infinite;
+}
+
+@keyframes sh-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* ---- session sheet (header title / ⋯) ---- */
+.sh-sheet-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 70;
+	background: var(--backdrop);
+	animation: sh-fade-in 150ms ease-out;
+}
+
+.sh-sheet {
+	position: fixed;
+	z-index: 71;
+	top: calc(var(--topbar-h) + var(--safe-top));
+	right: 12px;
+	width: min(380px, calc(var(--view-w) - 24px));
+	max-height: calc(var(--viewport-height, var(--view-h)) - var(--topbar-h) - 24px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 16px;
+	background: var(--glass);
+	backdrop-filter: blur(20px) saturate(170%);
+	-webkit-backdrop-filter: blur(20px) saturate(170%);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-overlay);
+	animation: rise 260ms var(--ease-out) backwards;
+}
+
+.sh-sheet-grip {
+	display: none;
+}
+
+.sh-sheet-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.sh-sheet-title {
+	min-width: 0;
+	padding: 2px 0;
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	overflow-wrap: anywhere;
+}
+
+.sh-sheet-head-actions {
+	display: inline-flex;
+	flex: none;
+	gap: 4px;
+}
+
+/* The changes sheet carries up to three actions beside its title; on a narrow screen they drop to a row of their own. */
+.sh-changes-head {
+	flex-wrap: wrap;
+}
+
+.sh-changes-head .sh-sheet-title {
+	flex: 1 1 140px;
+}
+
+.sh-changes-head .sh-sheet-head-actions {
+	flex: 0 1 auto;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	margin-left: auto;
+}
+
+.sh-edit-prompt-note {
+	margin: 0;
+	font-size: 13.5px;
+	line-height: 1.5;
+	color: var(--fg-muted);
+}
+
+.sh-edit-prompt-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.sh-restore-bar {
+	position: fixed;
+	top: calc(var(--topbar-h) + var(--safe-top) + 10px);
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 49;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	max-width: calc(var(--view-w) - 24px);
+	padding: 6px 8px 6px 14px;
+	font-size: 12.5px;
+	color: var(--fg);
+	background: var(--glass);
+	backdrop-filter: blur(14px) saturate(160%);
+	-webkit-backdrop-filter: blur(14px) saturate(160%);
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	box-shadow: var(--shadow-overlay);
+	animation: rise 360ms var(--ease-out) backwards;
+}
+
+.sh-restore-msg {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sh-restore-undo {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 4px 10px;
+	font-size: 12.5px;
+	color: var(--accent);
+	background: none;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+}
+
+.sh-hide-bar {
+	position: fixed;
+	top: calc(var(--topbar-h) + var(--safe-top) + 10px);
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 49;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	max-width: calc(var(--view-w) - 24px);
+	padding: 6px 8px 6px 14px;
+	font-size: 12.5px;
+	color: var(--fg);
+	background: var(--glass);
+	backdrop-filter: blur(14px) saturate(160%);
+	-webkit-backdrop-filter: blur(14px) saturate(160%);
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	box-shadow: var(--shadow-overlay);
+	animation: rise 360ms var(--ease-out) backwards;
+}
+
+.sh-hide-msg {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sh-hide-undo {
+	position: relative;
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 4px 10px;
+	font-size: 12.5px;
+	color: var(--accent);
+	background: none;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+}
+
+@media (any-pointer: coarse) {
+	.sh-hide-undo::before {
+		content: "";
+		position: absolute;
+		inset: -9px -6px;
+	}
+}
+
+.sh-sheet-rename {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.sh-sheet-cwd {
+	margin-top: -6px;
+	font: 400 12px / 1.5 var(--font-mono);
+	color: var(--fg-faint);
+	overflow-wrap: anywhere;
+}
+
+.sh-sheet-rows {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	border-top: 1px solid var(--border);
+}
+
+.sh-sheet-row {
+	display: grid;
+	grid-template-columns: 92px minmax(0, 1fr);
+	align-items: center;
+	gap: 12px;
+	min-height: 48px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+}
+
+.sh-sheet-row-top {
+	align-items: start;
+}
+
+.sh-sheet-row dt {
+	font-size: 13px;
+	color: var(--fg-muted);
+}
+
+.sh-sheet-row dd {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	margin: 0;
+	font-size: 14px;
+}
+
+/* A one-line picker where a row of choices would wrap (the thinking levels). */
+.sh-sheet-select {
+	min-width: 160px;
+}
+
+.sh-sheet-mono {
+	font-family: var(--font-mono);
+	font-size: 13px;
+}
+
+.sh-sheet-faint {
+	color: var(--fg-faint);
+}
+
+.sh-sheet-gauge {
+	width: 120px;
+}
+
+.sh-sheet-row .sh-sheet-people {
+	flex-direction: column;
+	align-items: stretch;
+}
+
+.sh-sheet-person {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.sh-sheet-person .sh-avatar {
+	flex: none;
+	margin-left: 0;
+}
+
+.sh-sheet-person .sh-sheet-faint {
+	margin-left: auto;
+	font-size: 12px;
+}
+
+.sh-segmented {
+	display: inline-flex;
+	padding: 2px;
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.sh-segment {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 32px;
+	padding: 0 10px;
+	font-size: 13px;
+	color: var(--fg-muted);
+	background: transparent;
+	border: 0;
+	border-radius: calc(var(--radius) - 2px);
+}
+
+.sh-segment-on {
+	color: var(--fg);
+	background: var(--selected);
+}
+
+/* `flex: none`: a tall sheet scrolls, and a shrinkable fixed-height child is squeezed to its text. */
+.sh-sheet-leave {
+	flex: none;
+	height: 44px;
+	font-size: 14px;
+	color: var(--err);
+}
+
+.sh-sheet-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 32px;
+	padding: 0;
+	font-size: 14px;
+	text-align: left;
+	color: var(--accent);
+	background: none;
+	border: 0;
+}
+
+.sh-sheet-link:disabled {
+	color: var(--fg-faint);
+	cursor: default;
+}
+
+.sh-sheet-wide {
+	width: min(720px, calc(var(--view-w) - 24px));
+}
+
+/* Near-full-screen canvas (code map): a definite height, so children can fill
+ * it with flex and scroll internally instead of the sheet scrolling. */
+.sh-sheet-full {
+	width: min(1200px, calc(var(--view-w) - 24px));
+	height: calc(var(--viewport-height, var(--view-h)) - var(--topbar-h) - 24px);
+	overflow: hidden;
+}
+
+.sh-segmented-wrap {
+	flex-wrap: wrap;
+}
+
+.sh-sheet-row .sh-sheet-usage,
+.sh-sheet-row .sh-sheet-compact {
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 4px;
+}
+
+.sh-sheet-usage .sh-sheet-faint {
+	font-size: 12px;
+}
+
+.sh-sheet-input {
+	width: 100%;
+	padding: 8px 10px;
+	font: inherit;
+	font-size: 13px;
+	color: var(--fg);
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	resize: none;
+}
+
+.sh-sheet-actions {
+	display: flex;
+	gap: 8px;
+	justify-content: flex-end;
+}
+
+/* Model picker: a filter field over providers as headings, one tappable row per model. */
+.sh-model-picker {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 0;
+}
+
+.sh-model-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-height: 260px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--border);
+}
+
+/* The scroll box of the model picker: a recessed well, so the sticky headings have a solid fill to match. Rows are
+ * measured against it to open on the current model. */
+.sh-model-picker-list {
+	position: relative;
+	min-height: 0;
+	gap: 6px;
+	padding: 0 4px 4px;
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.sh-model-group {
+	flex: none;
+}
+
+.sh-model-provider {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 2px 8px;
+	font-size: 11px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--fg-faint);
+}
+
+/* Headings stay in view over the rows of their group, on the well's own fill so rows do not show through. */
+.sh-model-group > .sh-model-provider {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding-block: 5px;
+	background: var(--bg-inset);
+	box-shadow: 0 1px 0 var(--border);
+}
+
+.sh-model-count {
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0;
+}
+
+.sh-model {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	min-height: 36px;
+	padding: 0 8px;
+	font-size: 13.5px;
+	text-align: left;
+	color: var(--fg);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.sh-model-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sh-model:hover {
+	background: var(--hover);
+}
+
+/* Where Enter lands while filtering. */
+.sh-model-first:not(.sh-model-on) {
+	background: var(--selected);
+}
+
+.sh-model:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+
+.sh-model-on {
+	background: var(--accent-muted);
+	color: var(--accent);
+}
+
+.sh-model-filter {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+
+.sh-model-filter-input {
+	width: 100%;
+	padding-inline: 32px;
+}
+
+.sh-model-filter-icon {
+	position: absolute;
+	left: 11px;
+	color: var(--fg-faint);
+	pointer-events: none;
+}
+
+.sh-model-filter-clear {
+	position: absolute;
+	right: 2px;
+}
+
+.sh-model-empty {
+	padding: 18px 8px;
+	font-size: 13px;
+	text-align: center;
+	color: var(--fg-muted);
+}
+
+@media (any-pointer: coarse) {
+	.sh-model {
+		min-height: 44px;
+	}
+
+	.sh-model-filter-input {
+		height: 44px;
+	}
+}
+
+/* Profile row: the name over its description, which can run long. */
+.sh-profile-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+/* Picker opened from a composer pill: a compact menu rising from the pill (the
+ * phone rules below turn it back into a bottom sheet). Position comes from Sheet. */
+.sh-sheet-anchored {
+	top: auto;
+	right: auto;
+	left: var(--anchor-left);
+	bottom: var(--anchor-bottom);
+	width: 320px;
+	max-height: min(440px, calc(var(--viewport-height, var(--view-h)) - var(--anchor-bottom) - 16px));
+	gap: 0;
+	padding: 8px;
+}
+
+/* The sheet scrolls, so a plain list drops the in-sheet picker's own cap and rule. The model picker keeps its
+ * filter fixed and scrolls only its list, which fills what the sheet has left. */
+.sh-sheet-anchored .sh-model-list:not(.sh-model-picker-list) {
+	max-height: none;
+	overflow: visible;
+	padding: 0;
+	border-bottom: 0;
+}
+
+.sh-sheet-anchored .sh-model-picker {
+	flex: 1 1 auto;
+}
+
+.sh-sheet-anchored .sh-model-picker-list {
+	flex: 1 1 auto;
+	max-height: min(480px, calc(var(--view-h) * 0.62));
+}
+
+/* Keyboard shortcuts only help where a precise pointer (so, a keyboard) is the primary input. */
+.sh-shortcuts {
+	display: none;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+}
+
+@media (pointer: fine) {
+	.sh-shortcuts {
+		display: flex;
+	}
+}
+
+.sh-shortcuts-title {
+	font-size: 13px;
+}
+
+.sh-shortcut {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.sh-shortcut kbd {
+	min-width: 86px;
+	padding: 1px 6px;
+	font: 500 11.5px var(--font-mono);
+	color: var(--fg);
+	background: var(--bg-inset);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-sm);
+}
+
+/* ---- session switcher ---- */
+.sh-switch-section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.sh-switch-section .sh-recents-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+/* One computer's sessions in the sidebar, headed by its name once there are several. */
+.sh-computer-group-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.sh-computer-group-body[hidden] {
+	display: none;
+}
+
+.sh-group-title {
+	margin: 0;
+}
+
+/* The heading is the fold button: chevron, name and online dot on one row. */
+.sh-group-toggle {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-width: 0;
+	min-height: 32px;
+	padding: 0 4px 0 0;
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.sh-group-toggle:hover {
+	background: var(--hover);
+}
+
+.sh-sidebar-add {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+/* The computer a session or room lives on, named beside its title. */
+.sh-computer-chip {
+	gap: 4px;
+	max-width: 140px;
+}
+
+.sh-computer-chip > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Arranging the groups: the heading is what a mouse drags, the menu button is the other way in. */
+.sh-group-title {
+	position: relative;
+}
+
+.sh-group-toggle {
+	flex: 1;
+}
+
+.sh-group-grip {
+	flex: none;
+	margin-left: -4px;
+	color: var(--fg-faint);
+	opacity: 0;
+	cursor: grab;
+}
+
+.sh-group-title:hover .sh-group-grip,
+.sh-group-title:focus-within .sh-group-grip {
+	opacity: 1;
+}
+
+/* Always there, so the menu is found without hovering (a phone has no hover), and stronger under the pointer. */
+.sh-group-more {
+	flex: none;
+	opacity: 0.55;
+}
+
+.sh-group-title:hover .sh-group-more,
+.sh-group-title:focus-within .sh-group-more {
+	opacity: 1;
+}
+
+.sh-group-dragging {
+	opacity: 0.45;
+}
+
+.sh-computer-group.sh-group-drop-before {
+	box-shadow: 0 -3px 0 -1px var(--accent);
+}
+
+.sh-computer-group.sh-group-drop-after {
+	box-shadow: 0 3px 0 -1px var(--accent);
+}
+
+@media (pointer: coarse) {
+	.sh-group-toggle {
+		min-height: 44px;
+	}
+
+	/* No mouse to drag with: the menu is the way to arrange. */
+	.sh-group-grip {
+		display: none;
+	}
+}
+
+/* ---- files changed ---- */
+.sh-changes {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border-top: 1px solid var(--border);
+}
+
+.sh-change {
+	border-bottom: 1px solid var(--border);
+}
+
+.sh-change-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-height: 44px;
+	padding: 6px 2px;
+	text-align: left;
+	background: none;
+	border: 0;
+	font: 400 13px / 1.4 var(--font-mono);
+	color: var(--fg);
+}
+
+.sh-change-path {
+	flex: 1;
+	display: flex;
+	min-width: 0;
+	white-space: nowrap;
+}
+
+/* Long paths keep the file name visible: only the directory part truncates. */
+.sh-change-dir {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--fg-faint);
+}
+
+.sh-change-base {
+	flex: none;
+}
+
+.sh-change-add {
+	flex: none;
+	color: var(--ok);
+}
+
+.sh-change-del {
+	flex: none;
+	color: var(--err);
+}
+
+.sh-change-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 0 0 12px;
+}
+
+/* ---- other session needs input ---- */
+.sh-alert {
+	position: fixed;
+	z-index: 55;
+	top: calc(var(--topbar-h) + var(--safe-top) + 8px);
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	max-width: min(440px, calc(var(--view-w) - 24px));
+	padding: 2px 2px 2px 4px;
+	background: var(--glass);
+	backdrop-filter: blur(16px) saturate(160%);
+	-webkit-backdrop-filter: blur(16px) saturate(160%);
+	border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border-strong));
+	border-radius: 999px;
+	box-shadow: var(--shadow-overlay);
+	animation: rise 300ms var(--ease-out) backwards;
+}
+
+.sh-alert-open {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 40px;
+	padding: 0 6px 0 10px;
+	font-size: 13px;
+	color: var(--fg);
+	background: none;
+	border: 0;
+	text-align: left;
+}
+
+.sh-alert-open svg {
+	flex: none;
+	color: var(--warn);
+}
+
+.sh-alert-text {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.sh-alert-more {
+	color: var(--fg-faint);
+}
+
+/* ---- find in session ---- */
+.sh-search {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 6px 6px 6px 12px;
+	border-bottom: 1px solid var(--border);
+}
+
+.sh-search-input {
+	flex: 1;
+	min-width: 0;
+	height: 36px;
+}
+
+.sh-search-count {
+	flex: none;
+	min-width: 40px;
+	padding: 0 4px;
+	font: 400 12px / 1 var(--font-mono);
+	text-align: center;
+	color: var(--fg-faint);
+}
+
+/* ---- QR scanner ----
+ * The one place with raw colors: a camera viewfinder is black with white chrome
+ * in either theme, like the system camera. */
+.sh-scan {
+	position: fixed;
+	inset: 0;
+	z-index: 80;
+	background: #000;
+}
+
+.sh-scan-video {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.sh-scan-frame {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: min(calc(var(--view-w) * 0.7), calc(var(--view-h) * 0.7), 320px);
+	aspect-ratio: 1;
+	transform: translate(-50%, -50%);
+	border: 2px solid rgba(255, 255, 255, 0.85);
+	border-radius: 20px;
+	box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45);
+}
+
+.sh-scan-top {
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: 0;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 12px 12px 18px;
+	padding-top: calc(12px + var(--safe-top));
+	font-size: 15px;
+	font-weight: 500;
+	color: #fff;
+}
+
+.sh-scan .sh-scan-close {
+	width: 44px;
+	height: 44px;
+	color: #fff;
+}
+
+.sh-scan-msg {
+	position: absolute;
+	right: 16px;
+	bottom: calc(24px + var(--safe-bottom));
+	left: 16px;
+	padding: 12px 14px;
+	font-size: 14px;
+	text-align: center;
+	color: #fff;
+	background: rgba(0, 0, 0, 0.7);
+	border-radius: var(--radius-lg);
+}
+
 /* ---- responsive mobile styles ---- */
+/* Tablet widths: the people avatars and read-only guest's model chips leave the
+ * title too little room, and the session sheet shows them all. The context
+ * meter stays down to a small tablet. The sessions sidebar stops docking here
+ * too, so the panel keeps ~500px beside both rails. */
+@media (max-width: 1100px) {
+	.sh-header .sh-chip-meta,
+	.sh-header .sh-avatars {
+		display: none;
+	}
+	.sh-sidebar-dock {
+		position: absolute;
+		left: 8px;
+		top: 0;
+		bottom: 8px;
+		z-index: 30;
+		width: 300px;
+		max-width: calc(var(--view-w) * 0.86);
+		margin: 0;
+		padding: 6px;
+		background: var(--glass);
+		backdrop-filter: blur(18px) saturate(160%);
+		-webkit-backdrop-filter: blur(18px) saturate(160%);
+		border-radius: calc(var(--radius-xl) + 4px);
+		box-shadow: var(--shadow-overlay);
+		animation: sh-drawer-in 220ms var(--ease-out) backwards;
+	}
+	.sh-sidebar-backdrop {
+		display: block;
+		position: absolute;
+		inset: 0;
+		z-index: 25;
+		background: var(--backdrop);
+		animation: sh-fade-in 150ms ease-out;
+	}
+	.sh-sidebar-actions {
+		display: flex;
+	}
+	.sh-sidebar-actions .sh-sidebar-close {
+		display: inline-flex;
+	}
+}
+
 @media (max-width: 900px) {
 	.sh-rail {
 		position: absolute;
@@ -856,7 +3370,7 @@
 		bottom: 8px;
 		z-index: 30;
 		width: 300px;
-		max-width: 86vw;
+		max-width: calc(var(--view-w) * 0.86);
 		margin: 0;
 		padding: 6px;
 		background: var(--glass);
@@ -876,6 +3390,23 @@
 	}
 }
 
+@media (max-width: 760px) {
+	.sh-header .sh-gauge {
+		display: none;
+	}
+}
+
+@keyframes sh-drawer-in {
+	from {
+		transform: translateX(-24px);
+		opacity: 0;
+	}
+	to {
+		transform: none;
+		opacity: 1;
+	}
+}
+
 @keyframes sh-fade-in {
 	from {
 		opacity: 0;
@@ -886,42 +3417,239 @@
 }
 
 @media (max-width: 640px) {
+	/* Edge to edge: on a phone every pixel of width goes to the transcript. */
 	.sh-main {
-		padding: 0 4px 4px;
+		padding: 0;
 	}
-	.sh-brand-slash,
-	.sh-cwd,
-	.sh-chip-meta,
-	.sh-gauge-track,
-	.sh-btn-label,
-	.sh-queued-label {
+	.sh-panel {
+		border-width: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.sh-rail {
+		right: max(8px, var(--safe-right));
+		bottom: max(8px, var(--safe-bottom));
+	}
+	/* Full height from the left edge, clear of the notch and home indicator. */
+	.sh-sidebar-dock {
+		left: 0;
+		bottom: 0;
+		padding-left: max(6px, var(--safe-left));
+		padding-bottom: max(6px, var(--safe-bottom));
+		border-radius: 0 var(--radius-xl) 0 0;
+	}
+	.sh-sidebar-toggle ~ .sh-brand {
 		display: none;
 	}
-	.sh-status {
-		width: 26px;
-		padding: 0;
-		justify-content: center;
-		font-size: 0;
+	.sh-header {
+		gap: 4px;
+		padding: 6px 4px 6px 12px;
+		padding-top: calc(6px + var(--safe-top));
+		padding-left: max(12px, var(--safe-left));
+		padding-right: max(4px, var(--safe-right));
 	}
+	.sh-header-left {
+		gap: 6px;
+	}
+	.sh-header-right {
+		gap: 0;
+	}
+	/* The compact bar keeps the name, up to four optional buttons (HeaderBar picks them, see top-bar.ts) and ⋯. */
+	.sh-brand-slash,
+	.sh-status,
+	.sh-header .sh-chip,
+	.sh-header .sh-gauge,
+	.sh-header .sh-avatars,
+	.sh-btn-label {
+		display: none;
+	}
+	.sh-header .sh-mobile-only {
+		display: inline-flex;
+	}
+	.sh-title-block {
+		flex-direction: column;
+		justify-content: center;
+		align-items: flex-start;
+		gap: 1px;
+		margin-left: 0;
+		padding: 3px 6px;
+	}
+	.sh-title {
+		max-width: 100%;
+		font-size: 15px;
+		font-weight: 600;
+	}
+	.sh-title-sub .sh-dot {
+		width: 7px;
+		height: 7px;
+	}
+	.sh-header .sh-btn-icon {
+		width: 44px;
+		height: 44px;
+	}
+	.sh-header .sh-badge {
+		top: 4px;
+		right: 4px;
+	}
+	/* Phone: the card spans the panel, which the page margin already keeps clear of the side insets. */
 	.sh-composer {
-		padding: 0 8px 8px;
-		padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+		--card-pad: 8px;
+		max-width: none;
+		padding: 0;
+	}
+	/* The pills sit in a slim row above the field (scrolling sideways if they outgrow it), and attach,
+	 * sketch and stash share one row with send under it, so no control ever drops onto a row of its own. */
+	.sh-composer-inner {
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-areas:
+			"tools tools"
+			"input input"
+			"attach actions";
+		row-gap: 0;
+		padding: 6px 0 0;
+	}
+	.sh-composer-tools {
+		padding: 4px 2px 6px;
+	}
+	.sh-composer-tools > * {
+		flex: none;
+	}
+	.sh-composer-tools .sh-pill:not(.sh-pill-icon) {
+		padding: 0 10px;
+		font-size: 12.5px;
+	}
+	.sh-composer-input {
+		min-height: 0;
+		padding: 9px 4px;
 	}
 	.sh-composer-actions .sh-btn {
-		width: 34px;
-		height: 34px;
+		width: var(--hit);
 		padding: 0;
 	}
-	.sh-ask-title,
+	.sh-ask-headline,
 	.sh-ask-option-label {
 		font-size: 16px;
 	}
+	.sh-ask-option {
+		min-height: 44px;
+	}
+	.sh-ask-actions .sh-btn {
+		width: auto;
+		padding: 0 14px;
+	}
+	/* Bottom sheet, thumb reachable. */
+	.sh-sheet {
+		top: auto;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		width: auto;
+		max-height: calc(var(--viewport-height, var(--view-h)) - var(--safe-top) - 24px);
+		padding: 8px 16px calc(16px + var(--safe-bottom));
+		border-width: 1px 0 0;
+		border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+		animation: sh-sheet-up 280ms var(--ease-out) backwards;
+	}
+	.sh-sheet-full {
+		height: calc(var(--viewport-height, var(--view-h)) - var(--safe-top) - 12px);
+	}
+	.sh-sheet-grip {
+		display: block;
+		align-self: center;
+		width: 36px;
+		height: 4px;
+		margin-bottom: 4px;
+		background: var(--border-strong);
+		border-radius: 2px;
+	}
+	/* Edge to edge like the conversation panel: the sheet runs to the screen's sides and foot. */
+	.sh-connect {
+		padding-inline: 0;
+		padding-bottom: 0;
+	}
+	.sh-connect-top {
+		padding-inline: max(16px, var(--safe-left)) max(16px, var(--safe-right));
+	}
+	.sh-connect-panel {
+		padding: 24px max(12px, var(--safe-right)) calc(32px + var(--safe-bottom)) max(12px, var(--safe-left));
+		border-radius: calc(var(--radius-xl) + 4px) calc(var(--radius-xl) + 4px) 0 0;
+		box-shadow: none;
+	}
+	.sh-connect-card {
+		padding: 22px 18px;
+	}
+	.sh-recents {
+		padding: 14px 6px 8px;
+	}
+	/* Above the composer and its quick-reply row. */
+	.sh-toasts {
+		bottom: calc(124px + var(--safe-bottom));
+	}
+}
+
+@keyframes sh-sheet-up {
+	from {
+		transform: translateY(100%);
+	}
+	to {
+		transform: none;
+	}
+}
+
+/* On-screen keyboard up (set from the visual viewport in app.tsx): the home
+ * indicator inset is under the keyboard, so drop it instead of floating the
+ * composer a thumb's width above the keys. */
+:root[data-keyboard] .sh-composer-card {
+	padding-bottom: var(--card-pad);
 }
 
 @media (any-pointer: coarse) {
-	.sh-composer-input,
+	/* Under 16px iOS zooms the page when the field takes focus, whatever the text size. */
+	.sh-composer-input {
+		font-size: max(16px, calc(15px * var(--reading-scale)));
+	}
 	.sh-input,
 	.sh-input-mono {
 		font-size: 16px;
 	}
+	.sh-btn,
+	.sh-settings-toggle,
+	.sh-segment,
+	.sh-sheet-link,
+	.sh-sheet-select {
+		min-height: 44px;
+	}
+	.sh-sheet-row-top dt {
+		padding-top: 12px;
+	}
+	.sh-btn-icon,
+	.sh-settings-toggle {
+		min-width: 44px;
+	}
+	.sh-btn-icon > .sh-badge {
+		top: 4px;
+		right: 4px;
+	}
+}
+
+/* Installed app (home-screen PWA): no browser chrome above the header, so
+ * the status bar area belongs to the glass bar. */
+@media (display-mode: standalone) {
+	.sh-header {
+		min-height: calc(var(--topbar-h) + var(--safe-top));
+	}
+}
+
+/* Why a computer in a group or card is not answering (Offline, Connecting…, Needs pairing). */
+.sh-group-state {
+	margin-left: 2px;
+	font-size: 12px;
+	font-weight: 400;
+	text-transform: none;
+	letter-spacing: 0;
+	color: var(--fg-muted);
+}
+
+.sh-card-more {
+	align-self: flex-start;
 }

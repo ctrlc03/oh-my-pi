@@ -1,0 +1,271 @@
+/* Command palette (⌘K): a centered card on desktop, a bottom sheet on phones. sh-palette-* namespace. */
+
+@media (min-width: 641px) {
+	.sh-sheet-palette {
+		top: max(var(--topbar-h), calc(var(--view-h) * 0.12));
+		right: auto;
+		left: calc(50% - min(330px, calc(calc(var(--view-w) * 0.5) - 12px)));
+		width: min(660px, calc(var(--view-w) - 24px));
+		padding: 12px;
+	}
+}
+
+.sh-palette {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 0;
+}
+
+.sh-palette-input {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 12px;
+	color: var(--fg-faint);
+	background: var(--bg-inset);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	transition:
+		border-color 120ms ease-out,
+		box-shadow 120ms ease-out;
+}
+
+.sh-palette-input:focus-within {
+	border-color: var(--ring);
+	box-shadow: 0 0 0 3px var(--ring-soft);
+}
+
+.sh-palette-field {
+	flex: 1;
+	min-width: 0;
+	height: 42px;
+	font-size: 15px;
+	color: var(--fg);
+	background: transparent;
+	border: 0;
+	outline: none;
+}
+
+/* The field's frame shows focus (`:focus-within` above); the global ring would draw a second box inside it. */
+.sh-palette-field:focus-visible {
+	outline: none;
+}
+
+.sh-palette-field::placeholder {
+	color: var(--fg-faint);
+}
+
+.sh-palette-scopes {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.sh-palette-scope {
+	min-height: 28px;
+	padding: 0 10px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+	background: transparent;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+}
+
+.sh-palette-scope:hover {
+	border-color: var(--border-strong);
+}
+
+.sh-palette-scope-on {
+	color: var(--accent-soft-fg);
+	background: var(--accent-soft);
+	border-color: transparent;
+}
+
+.sh-palette-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	max-height: min(430px, calc(var(--viewport-height, var(--view-h)) * 0.5));
+}
+
+.sh-palette-section {
+	list-style: none;
+}
+
+.sh-palette-rows {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.sh-palette-group {
+	padding: 6px 10px 2px;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--fg-faint);
+}
+
+.sh-palette-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 40px;
+	padding: 6px 10px;
+	cursor: pointer;
+	border-radius: var(--radius-sm);
+}
+
+.sh-palette-row-on {
+	background: var(--selected);
+}
+
+.sh-palette-icon {
+	flex: none;
+	color: var(--fg-faint);
+}
+
+.sh-palette-row-on .sh-palette-icon {
+	color: var(--accent);
+}
+
+.sh-palette-copy {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+	gap: 1px;
+}
+
+.sh-palette-title {
+	overflow: hidden;
+	font-size: 13.5px;
+	color: var(--fg);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sh-palette-sub {
+	overflow: hidden;
+	font-size: 12px;
+	color: var(--fg-faint);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sh-palette-hit {
+	color: var(--accent);
+	background: transparent;
+	font-weight: 600;
+}
+
+.sh-palette-trail {
+	flex: none;
+	font-size: 12px;
+	color: var(--fg-faint);
+}
+
+/* The computer a session or message is on, when there is more than one. */
+.sh-palette-computer {
+	flex: none;
+	max-width: 40%;
+	padding: 1px 7px;
+	overflow: hidden;
+	font-size: 11.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--fg-muted);
+	background: var(--bg-inset);
+	border-radius: var(--radius-sm);
+}
+
+.sh-palette-kbd {
+	flex: none;
+	font-size: 11px;
+}
+
+.sh-palette-note {
+	font-size: 12px;
+	color: var(--fg-faint);
+}
+
+.sh-palette-foot {
+	display: none;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	padding-top: 8px;
+	font-size: 12px;
+	color: var(--fg-faint);
+	border-top: 1px solid var(--border);
+}
+
+.sh-palette-foot .sh-kbd {
+	min-width: 18px;
+	padding: 0 5px;
+	font-size: 11px;
+}
+
+/* Key hints help where a keyboard is the primary input. */
+@media (pointer: fine) {
+	.sh-palette-foot {
+		display: flex;
+	}
+}
+
+/* Touch screens: finger-sized scope chips and rows, and a field iOS will not zoom into. */
+@media (any-pointer: coarse) {
+	.sh-palette-field {
+		height: 44px;
+		font-size: 16px;
+	}
+
+	/* The chips stay slim so they fit one row; their hit area grows to a finger. */
+	.sh-palette-scopes {
+		gap: 10px 6px;
+	}
+
+	.sh-palette-scope {
+		position: relative;
+		min-height: 34px;
+		padding: 0 12px;
+		font-size: 13px;
+	}
+
+	.sh-palette-scope::after {
+		content: "";
+		position: absolute;
+		inset: -5px -2px;
+	}
+
+	.sh-palette-row {
+		min-height: 44px;
+	}
+}
+
+/* Phones: the five scope chips stay on one row and scroll sideways instead of dropping one onto a second row. */
+@media (max-width: 640px) {
+	.sh-palette-scopes {
+		flex-wrap: nowrap;
+		margin: -6px -2px;
+		padding: 6px 2px;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	.sh-palette-scopes::-webkit-scrollbar {
+		display: none;
+	}
+
+	.sh-palette-scope {
+		flex: none;
+	}
+}

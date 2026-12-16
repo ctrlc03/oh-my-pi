@@ -1,14 +1,18 @@
-/* Transcript — calm gutter-labeled rows; user turns sit on a raised card. tr-* namespace. */
+/* Transcript — one centered column: agent prose runs label-free, people's prompts
+ * sit right in tinted bubbles with their name above. tr-* namespace. */
 
 .tr-root {
 	height: 100%;
 	overflow-y: auto;
 	overflow-x: hidden;
-	padding: 24px 24px 16px;
+	--tr-pad-top: 32px;
+	padding: var(--tr-pad-top) var(--chat-inset) 20px;
 	font-family: var(--font-ui);
-	font-size: 14px;
-	line-height: 1.6;
+	font-size: calc(15px * var(--reading-scale));
+	line-height: var(--reading-leading);
 	color: var(--fg);
+	/* Prose dissolves into the composer instead of clipping hard at the panel edge. */
+	mask-image: var(--fade-bottom);
 }
 
 .tr-empty {
@@ -21,19 +25,25 @@
 /* ---- rows ---- */
 
 .tr-row {
-	display: grid;
-	grid-template-columns: 64px minmax(0, 1fr);
-	gap: 0 16px;
-	padding: 7px 0;
-	animation: rise 320ms var(--ease-out) backwards;
+	display: flex;
+	flex-direction: column;
+	gap: calc(6px * var(--reading-gap));
+	padding: calc(5px * var(--reading-gap)) 0;
+	animation: tr-enter var(--dur-slow) var(--ease-out) backwards;
+}
+
+/* A person's prompt comes up from its own corner, the bubble's tail: it reads as sent, not as something that appeared. */
+.tr-row--user {
+	transform-origin: right bottom;
+	animation-name: tr-enter-sent;
 }
 
 .tr-gutter {
-	padding-top: 3px;
-	text-align: right;
-	font-family: var(--font-mono);
-	font-size: 11.5px;
+	max-width: 100%;
+	padding: 0 6px;
+	font-size: 12px;
 	font-weight: 500;
+	line-height: 18px;
 	color: var(--fg-faint);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -41,20 +51,32 @@
 	user-select: none;
 }
 
-.tr-row--user .tr-gutter {
-	padding-top: 12px;
-	color: var(--fg-muted);
+.tr-gutter:empty,
+.tr-row--assistant .tr-gutter {
+	display: none;
 }
 
-/* User turns: a raised card so prompts stand apart from agent prose. */
+/* People's turns sit on the right: the prompt block is the tinted bubble. */
+.tr-row--user {
+	align-items: flex-end;
+}
+
 .tr-row--user .tr-body {
-	justify-self: start;
-	max-width: 100%;
-	padding: 9px 14px;
-	background: var(--bg-raised);
-	border: 1px solid var(--border);
-	border-radius: var(--radius-lg);
+	width: 100%;
+	align-items: flex-end;
+}
+
+/* A queued follow-up looks like the prompt bubble it will become (`.tr-block.tr-block--prompt`, in the blocks section). */
+.tr-row--user .tr-body:has(> .tr-queued) {
+	max-width: min(85%, calc(var(--prose-w) * 0.8));
+	background: color-mix(in srgb, var(--accent) 9%, var(--bg-raised));
+	border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border));
+	border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
 	box-shadow: var(--shadow-card);
+}
+
+.tr-row--user .tr-body:has(> .tr-queued) {
+	padding: 10px 16px;
 }
 
 .tr-body {
@@ -62,27 +84,276 @@
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
-	gap: 4px;
+	gap: calc(4px * var(--reading-gap));
 }
 
 .tr-row--assistant .tr-body {
-	gap: 8px;
+	gap: calc(6px * var(--reading-gap));
 }
 
 .tr-body > .tr-md {
 	align-self: stretch;
 }
 
-
 .tr-row--custom .tr-body {
 	color: var(--fg-muted);
 }
 
+/* Stretched to the row so long unbroken runs (progress bars in job output) wrap inside it. */
 .tr-custom {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
+	align-self: stretch;
+	min-width: 0;
 	gap: 4px;
+}
+
+.tr-custom > .tr-md {
+	align-self: stretch;
+}
+
+/* A session's high-stakes mode was switched: a quiet line, not a prompt. */
+.tr-stakes {
+	display: flex;
+	align-items: flex-start;
+	align-self: stretch;
+	min-width: 0;
+	gap: 8px;
+	font-size: 12.5px;
+	line-height: 1.45;
+	color: var(--fg-muted);
+}
+
+.tr-stakes svg {
+	flex: none;
+	margin-top: 2px;
+	color: var(--warn);
+}
+
+.tr-stakes span {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* ---- advisor notes ---- */
+
+/*
+ * An advisor's notes read like a message, set apart from the agent's replies by a tinted card whose
+ * edge takes the colour of the worst note: neutral for nits and plain notes, amber for a concern, red
+ * for a blocker. The row is a custom one, which mutes its text; notes are meant to be read, so they keep
+ * the body colour. Two classes, so the generic `.tr-block` rules further down do not win; selection and
+ * copy states (`.tr-block[data-selected]`, later) still do.
+ */
+.tr-block.tr-block--advisor {
+	--advisor-tone: var(--fg-faint);
+	color: var(--fg);
+	background: color-mix(in srgb, var(--advisor-tone) 5%, var(--bg-raised));
+	border-color: color-mix(in srgb, var(--advisor-tone) 30%, var(--border));
+	box-shadow: inset 3px 0 0 var(--advisor-tone);
+}
+
+.tr-block--advisor:has(> .tr-block-main > .tr-advisor[data-severity="concern"]) {
+	--advisor-tone: var(--warn);
+}
+
+.tr-block--advisor:has(> .tr-block-main > .tr-advisor[data-severity="blocker"]) {
+	--advisor-tone: var(--err);
+}
+
+.tr-block--advisor .tr-block-main {
+	padding: 8px 14px 10px 8px;
+}
+
+.tr-advisor-author {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	color: var(--fg-muted);
+	font-weight: 600;
+}
+
+.tr-advisor-author svg {
+	flex: none;
+	color: var(--advisor-tone);
+}
+
+/* Sized like the card's header line, so a note's chips inside the body do not take the body's reading size. */
+.tr-advisor-meta {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 18px;
+}
+
+.tr-advisor-severity {
+	padding: 0 7px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--fg-faint) 14%, transparent);
+	color: var(--fg-muted);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 18px;
+}
+
+.tr-advisor-severity[data-severity="concern"] {
+	background: color-mix(in oklch, var(--warn) 14%, transparent);
+	color: var(--warn);
+}
+
+.tr-advisor-severity[data-severity="blocker"] {
+	background: color-mix(in oklch, var(--err) 14%, transparent);
+	color: var(--err);
+}
+
+.tr-advisor-who,
+.tr-advisor-age,
+.tr-advisor-count {
+	color: var(--fg-faint);
+	font-weight: 500;
+}
+
+.tr-advisor {
+	min-width: 0;
+}
+
+.tr-advisor-notes {
+	display: flex;
+	flex-direction: column;
+	gap: calc(8px * var(--reading-gap));
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.tr-advisor-note {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	min-width: 0;
+}
+
+.tr-advisor-note + .tr-advisor-note {
+	padding-top: calc(8px * var(--reading-gap));
+	border-top: 1px solid var(--border);
+}
+
+.tr-advisor-note > .tr-md {
+	align-self: stretch;
+}
+
+/* The delivered output of a background job, inside its card row. */
+.tr-job-body {
+	font-family: var(--font-ui);
+	font-size: calc(13px * var(--reading-scale));
+	line-height: calc(var(--reading-leading) - 0.1);
+	color: var(--fg-muted);
+}
+
+/* Background job notices (`async-notify`): one card per job or service, stacked in one block. */
+.tr-notify-stack {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.tr-notify-stack > .tv-card + .tv-card {
+	border-top: 1px solid var(--border);
+}
+
+/* The newest reported line, or a message's first line, in a collapsed header: last in the line, it takes what is left. */
+.tr-block-sum > .tr-sum-tail {
+	flex: 1 1 0;
+	color: var(--fg-faint);
+}
+
+.tr-sum-tail--mono {
+	font-family: var(--font-mono);
+	font-size: 11px;
+}
+
+.tr-notify-body,
+.tr-agent-msg-body {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.tr-notify-pattern {
+	color: var(--fg-faint);
+	font-family: var(--font-mono);
+	font-size: 11px;
+}
+
+.tr-notify-lines {
+	margin: 0;
+	max-height: 320px;
+	overflow: auto;
+	color: var(--fg-muted);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.45;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tr-agent-msg-body {
+	color: var(--fg);
+	font-family: var(--font-ui);
+	font-size: calc(13.5px * var(--reading-scale));
+	line-height: var(--reading-leading);
+}
+
+/* A message between agents reads as prose: its head takes the UI font, the sender stands out, the icon is the accent. */
+.tr-agent-msg > .tr-block-head--tool {
+	font-family: var(--font-ui);
+	font-size: 12.5px;
+}
+
+.tr-agent-msg .tr-block-name {
+	font-size: 12.5px;
+	color: var(--fg);
+}
+
+.tr-agent-msg .tr-mark {
+	color: var(--accent);
+}
+
+.tr-agent-msg .tr-block-sum {
+	font-size: 12.5px;
+}
+
+/* A turn the model's provider refused: an error-toned card, so the prompt above it does not look ignored. */
+.tr-refusal {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px 14px;
+	border: 1px solid color-mix(in oklch, var(--err) 45%, var(--border));
+	border-radius: var(--radius-lg);
+	background: color-mix(in oklch, var(--err) 8%, var(--bg-raised));
+	box-shadow: inset 3px 0 0 var(--err);
+	color: var(--fg);
+}
+
+.tr-refusal-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--err);
+	font-weight: 600;
+	font-size: 13px;
+}
+
+.tr-refusal-foot {
+	color: var(--fg-muted);
+	font-size: 12px;
 }
 
 .tr-msg-img {
@@ -96,15 +367,13 @@
 
 .tr-badge {
 	display: inline-block;
-	padding: 0 7px;
+	padding: 0 8px;
 	border-radius: 999px;
-	background: var(--accent-muted);
-	color: var(--accent);
-	font-family: var(--font-mono);
-	font-size: 11px;
+	background: var(--accent-soft);
+	color: var(--accent-soft-fg);
+	font-size: 11.5px;
+	font-weight: 600;
 	line-height: 18px;
-	text-transform: none;
-	letter-spacing: 0;
 }
 
 .tr-chip {
@@ -175,7 +444,7 @@
 	border-left: 2px solid var(--border);
 	color: var(--fg-muted);
 	font-style: italic;
-	font-size: 12px;
+	font-size: calc(12px * var(--reading-scale));
 	white-space: pre-wrap;
 	word-break: break-word;
 }
@@ -183,7 +452,7 @@
 .tr-chev {
 	flex: none;
 	color: var(--fg-faint);
-	transition: transform 150ms ease-out;
+	transition: transform var(--dur) var(--ease-out);
 }
 
 .tr-chev--open {
@@ -210,7 +479,18 @@
 	background: var(--border);
 }
 
+.tr-divider--marker {
+	margin: 8px 0;
+	font-size: 11.5px;
+}
+
 .tr-marker {
+	font-family: var(--font-mono);
+}
+
+/* Which model gave a reply when it was not the session's. */
+.tr-model {
+	margin-top: 4px;
 	color: var(--fg-faint);
 	font-family: var(--font-mono);
 	font-size: 11px;
@@ -234,20 +514,266 @@
 	border-color: var(--border-strong);
 }
 
+/* Turns hidden by "keep the latest turns": a quiet note where earlier rows would start. */
+.tr-trimmed {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 6px 10px;
+	margin: 4px auto 16px;
+	color: var(--fg-faint);
+	font-size: 12px;
+	text-align: center;
+}
+
+.tr-trimmed-show {
+	height: 28px;
+	padding: 0 14px;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	background: var(--bg-raised);
+	color: var(--fg-muted);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.tr-trimmed-show:hover {
+	color: var(--fg);
+}
+
+.tr-trimmed-show:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
 .tr-shimmer {
 	color: var(--fg-muted);
 	font-size: 12.5px;
 	animation: tr-pulse 1.4s ease-in-out infinite;
 }
 
-/* ---- tool cards ----
- * Cards themselves are rendered by src/tool-render (tv-* namespace);
- * only host-level layout lives here. */
+/* ---- chat view: folded tool runs ---- */
 
-.tr-body > .tv-card {
+.tr-run {
+	display: flex;
+	flex-direction: column;
 	align-self: stretch;
-	background: var(--bg-raised);
-	border-radius: var(--radius);
+	gap: 6px;
+}
+
+.tr-run-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-height: 32px;
+	padding: 2px 6px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+
+.tr-run-head:hover {
+	color: var(--fg);
+	background: var(--hover);
+}
+
+.tr-run-head:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+
+.tr-run-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.tr-run-names {
+	color: var(--fg-faint);
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+}
+
+.tr-run-tool {
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	color: var(--accent);
+}
+
+.tr-block--run:has(.tr-run--live) {
+	border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+.tr-run--live .tr-run-label {
+	animation: tr-pulse 1.4s ease-in-out infinite;
+}
+
+.tr-run-failed {
+	flex: none;
+	font-size: 11.5px;
+	color: var(--err);
+}
+
+/* ---- jump to latest ---- */
+
+.tr-jump-dock {
+	position: sticky;
+	bottom: 4px;
+	z-index: 2;
+	display: flex;
+	justify-content: flex-end;
+	height: 0;
+	overflow: visible;
+}
+
+/* Opaque, not glass: it floats over prose and must stay legible against it. */
+.tr-jump {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 32px;
+	padding: 0 14px;
+	transform: translateY(-100%);
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--fg);
+	background: var(--bg-overlay);
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	box-shadow: var(--shadow-overlay);
+	animation: rise var(--dur-slow) var(--ease-out) backwards;
+	cursor: pointer;
+}
+
+.tr-jump:hover {
+	background: color-mix(in srgb, var(--accent) 10%, var(--bg-overlay));
+}
+
+.tr-jump:focus-visible,
+.tr-new-pill:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+
+/* ---- new since you left ---- */
+
+.tr-divider--new {
+	color: var(--accent);
+	font-weight: 500;
+	scroll-margin-top: 12px;
+}
+
+.tr-divider--new::before,
+.tr-divider--new::after {
+	background: var(--accent-muted);
+}
+
+/* Zero-height sticky dock at the top: the pill floats over the first rows without shifting them. */
+.tr-new-dock {
+	position: sticky;
+	top: 4px;
+	z-index: 2;
+	display: flex;
+	justify-content: center;
+	height: 0;
+	overflow: visible;
+}
+
+.tr-new-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 30px;
+	padding: 0 14px;
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--accent-fg);
+	background: var(--accent-strong);
+	border: 0;
+	border-radius: 999px;
+	box-shadow: var(--shadow-overlay);
+	animation: rise var(--dur-slow) var(--ease-out) backwards;
+	cursor: pointer;
+}
+
+/* ---- queued prompts (not sent yet) ---- */
+
+.tr-queued {
+	position: relative;
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+
+/* The user card, dimmed with a dashed edge: pending, not yet in the session. */
+.tr-row--user .tr-body:has(> .tr-queued) {
+	opacity: 0.65;
+	border-style: dashed;
+}
+
+.tr-queued-text {
+	flex: 1;
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tr-queued-meta {
+	flex: none;
+	font-size: 11.5px;
+	color: var(--fg-faint);
+}
+
+.tr-queued-cancel {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--fg-muted);
+	cursor: pointer;
+}
+
+.tr-queued-cancel:hover {
+	background: var(--hover);
+	color: var(--fg);
+}
+
+/* ---- find in session ---- */
+
+::highlight(tr-search) {
+	color: var(--fg);
+	background-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+::highlight(tr-search-current) {
+	color: var(--fg-inverse);
+	background-color: var(--warn);
+}
+
+/* ---- tool cards ----
+ * Cards themselves are rendered by src/tool-render (tv-* namespace); inside a
+ * block the block draws the edge and the header, so the card goes borderless
+ * and lets its header stick to the top of the scroll area. */
+
+.tr-block--tool .tv-card {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	border-radius: 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0;
+	overflow: visible;
 }
 
 /* ---- markdown ---- */
@@ -256,7 +782,7 @@
  * possible, but still emergency-break long URLs or identifiers before they
  * overflow the transcript. */
 .tr-md {
-	line-height: 1.55;
+	line-height: var(--reading-leading);
 	overflow-wrap: break-word;
 	word-break: keep-all;
 }
@@ -269,130 +795,837 @@
 	margin-bottom: 0;
 }
 
-.tr-md p {
-	margin: 6px 0;
+/* Running text keeps a readable line; code, tables, diagrams and math run the full width of the column. */
+.tr-md > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+	max-width: var(--prose-w);
 }
 
-.tr-md p,
-.tr-md li {
+/* Paragraphs keep the writer's spacing. List items do not: the newline the renderer leaves after a nested list would
+ * otherwise show as an empty line under it. */
+.tr-md p {
+	margin: calc(8px * var(--reading-gap)) 0;
 	white-space: pre-wrap;
 }
 
+/* Headings: a tight scale in confident weights. Inter's heavier cuts carry the hierarchy, so the sizes stay close
+ * to the body text and the space above a heading (more than below it) does the separating. `text-wrap` stays at its
+ * default on purpose: balancing re-flows a heading with every streamed token. */
 .tr-md h1,
 .tr-md h2,
 .tr-md h3,
 .tr-md h4,
 .tr-md h5,
 .tr-md h6 {
-	margin: 14px 0 6px;
+	margin: calc(22px * var(--reading-gap)) 0 calc(6px * var(--reading-gap));
 	font-weight: 600;
 	line-height: 1.3;
+	letter-spacing: -0.014em;
 }
 
 .tr-md h1 {
-	font-size: 17px;
+	margin-top: calc(28px * var(--reading-gap));
+	font-size: calc(22px * var(--reading-scale));
+	font-weight: 700;
+	line-height: 1.25;
+	letter-spacing: -0.026em;
 }
 
 .tr-md h2 {
-	font-size: 15px;
+	margin-top: calc(26px * var(--reading-gap));
+	font-size: calc(18.5px * var(--reading-scale));
+	font-weight: 650;
+	letter-spacing: -0.02em;
 }
 
 .tr-md h3 {
-	font-size: 14px;
+	font-size: calc(16px * var(--reading-scale));
+	letter-spacing: -0.014em;
 }
 
 .tr-md h4,
 .tr-md h5,
 .tr-md h6 {
-	font-size: 13px;
+	margin-top: calc(18px * var(--reading-gap));
+	font-size: calc(14.5px * var(--reading-scale));
+	letter-spacing: -0.006em;
 }
 
+.tr-md h5,
+.tr-md h6 {
+	color: var(--fg-muted);
+}
+
+/* Lists breathe a little more than the lines inside an item, so each item reads as one unit; markers sit back. */
 .tr-md ul,
 .tr-md ol {
-	margin: 6px 0;
-	padding-left: 22px;
+	margin: calc(8px * var(--reading-gap)) 0;
+	padding-left: 24px;
 }
 
 .tr-md li {
-	margin: 2px 0;
+	margin: calc(4px * var(--reading-gap)) 0;
+	padding-left: 2px;
+}
+
+.tr-md li::marker {
+	color: var(--fg-faint);
+	font-variant-numeric: tabular-nums;
 }
 
 .tr-md li > ul,
 .tr-md li > ol {
-	white-space: normal;
+	margin: calc(4px * var(--reading-gap)) 0 calc(2px * var(--reading-gap));
 }
 
 .tr-md li > p {
 	margin: 2px 0;
 }
 
+/* Inline code is a tinted chip, not a boxed one: the tint is taken from the text colour so it suits every palette. */
 .tr-md code {
-	padding: 1px 5px;
-	border: 1px solid var(--border);
-	border-radius: 5px;
-	background: var(--bg-raised);
+	padding: 0.12em 0.4em;
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--fg) 8%, transparent);
 	font-family: var(--font-mono);
-	font-size: 0.86em;
+	font-size: 0.875em;
+}
+
+/* A fenced block is one soft surface: a header line carrying the language, the copy button at its right edge, then the
+ * code. The header is the wrapper's `::before` (the language comes from its `data-lang`) so the copy button stays
+ * where it was in the markup. The header is always one line tall, so a fence that is still streaming does not move
+ * what sits below it when its first token lands. */
+.tr-md .tr-code {
+	margin: calc(12px * var(--reading-gap)) 0;
+	overflow: hidden;
+	border-radius: var(--radius-lg);
+	background: var(--bg-inset);
+}
+
+.tr-md .tr-code::before {
+	content: attr(data-lang);
+	display: block;
+	padding: 6px 14px 0 16px;
+	font: 500 11.5px / 22px var(--font-ui);
+	letter-spacing: 0.01em;
+	color: var(--fg-faint);
+	user-select: none;
+}
+
+/* The rendered diagram replaces the source block, and brings its own bar. */
+.tr-md .tr-diagram[data-mounted] {
+	margin: 0;
+	overflow: visible;
+	border-radius: 0;
+	background: none;
+}
+
+.tr-md .tr-diagram[data-mounted]::before {
+	display: none;
 }
 
 .tr-md pre {
-	margin: 10px 0;
-	padding: 12px 14px;
+	margin: 0;
+	padding: 2px 16px 14px;
 	overflow-x: auto;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--bg-inset);
 }
 
 .tr-md pre code {
 	padding: 0;
-	border: 0;
 	border-radius: 0;
 	background: none;
-	font-size: 12px;
-	line-height: 1.5;
+	font-size: calc(12.5px * var(--reading-scale));
+	line-height: 1.65;
 }
 
-.tr-md blockquote {
-	margin: 8px 0;
-	padding: 2px 12px;
-	border-left: 2px solid var(--accent);
+.tr-code {
+	position: relative;
+}
+
+.tr-copy {
+	position: absolute;
+	top: 5px;
+	right: 8px;
+	height: 24px;
+	padding: 0 8px;
+	font: 500 11.5px / 1 var(--font-ui);
+	color: var(--fg-faint);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.tr-copy:hover,
+.tr-copy:focus-visible {
+	color: var(--fg);
+	background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+
+.tr-copy::after {
+	content: "Copy";
+}
+
+.tr-copy[data-copied] {
+	color: var(--ok);
+}
+
+.tr-copy[data-copied]::after {
+	content: "Copied";
+}
+
+/* ---- turn actions & prompt edit: quiet until the row is hovered or focused ---- */
+
+.tr-turn-actions {
+	display: flex;
+	gap: 2px;
+	margin-top: -6px;
+	padding-bottom: 6px;
+	opacity: 0;
+	transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.tr-row:hover + .tr-turn-actions,
+.tr-turn-actions:hover,
+.tr-turn-actions:focus-within,
+.tr-turn-actions:has([data-copied]) {
+	opacity: 1;
+}
+
+.tr-turn-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 26px;
+	padding: 0 8px;
+	font: 500 12px / 1 var(--font-ui);
+	color: var(--fg-faint);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.tr-turn-btn:hover,
+.tr-turn-btn:focus-visible {
+	color: var(--fg);
+	background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+.tr-turn-btn[data-copied] {
+	color: var(--ok);
+}
+
+/* No hover on touch screens: the turn actions stay visible, at full contrast. */
+@media (hover: none) {
+	.tr-turn-actions {
+		opacity: 1;
+	}
+}
+
+/* ---- blocks ----
+ * Every prompt, reply and tool run is one block: a gutter to click for selecting it, quiet actions while hovered,
+ * focused or selected, and (tool blocks) a header that sticks to the top of the scroll area while the block is in
+ * view. A block has no frame of its own: a reply is prose on the canvas, a person's prompt is a tinted bubble on the
+ * right and a tool call a soft surface, so the conversation reads as a conversation rather than a stack of cards.
+ * The frame (border, outline) appears only to say something: hovered, selected, copied, failed, running. */
+
+.tr-block {
+	position: relative;
+	display: flex;
+	align-self: stretch;
+	min-width: 0;
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--radius-lg);
+	/* Horizontal drags are the swipe gestures'; vertical ones scroll. */
+	touch-action: pan-y pinch-zoom;
+	transition:
+		background-color var(--dur) var(--ease-out),
+		border-color var(--dur) var(--ease-out);
+}
+
+/* Two classes, so these beat `.tr-block` above; the selected and copied states below are later and still win. */
+.tr-block.tr-block--prompt {
+	align-self: flex-end;
+	max-width: min(85%, calc(var(--prose-w) * 0.8));
+	background: color-mix(in srgb, var(--accent) 10%, var(--bg-raised));
+	border-color: color-mix(in srgb, var(--accent) 16%, transparent);
+	border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
+}
+
+.tr-block.tr-block--tool {
+	background: color-mix(in srgb, var(--bg-raised) 55%, transparent);
+}
+
+.tr-block:hover {
+	background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+}
+
+/* `:not([data-selected])`: these outrank `.tr-block[data-selected]`, so without it hovering a selected block would drop its selected look. */
+.tr-block.tr-block--prompt:hover:not([data-selected]) {
+	background: color-mix(in srgb, var(--accent) 13%, var(--bg-raised));
+}
+
+.tr-block.tr-block--tool:hover:not([data-selected]) {
+	background: var(--bg-raised);
+}
+
+.tr-block.tr-block--advisor:hover:not([data-selected]) {
+	background: color-mix(in srgb, var(--advisor-tone) 8%, var(--bg-raised));
+}
+
+.tr-block[data-selected] {
+	background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
+	border-color: var(--accent);
+	outline: 2px solid var(--accent);
+	outline-offset: -1px;
+}
+
+.tr-block[data-copied] {
+	border-color: var(--ok);
+	outline: 2px solid var(--ok);
+	outline-offset: -1px;
+}
+
+.tr-block--tool:has(.tr-mark--err) {
+	border-color: color-mix(in oklch, var(--err) 40%, transparent);
+}
+
+/* Follows the finger during a swipe, then snaps back. */
+.tr-block[data-swipe] {
+	transform: translateX(var(--swipe-x, 0px));
+	transition: none;
+}
+
+.tr-block[data-swipe="snap"] {
+	transition: transform var(--dur) var(--ease-out);
+}
+
+.tr-block-reveal {
+	position: absolute;
+	top: 50%;
+	display: none;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	margin-top: -16px;
+	color: var(--accent);
+	background: var(--accent-muted);
+	border-radius: 999px;
+	opacity: var(--swipe-progress, 0);
+	pointer-events: none;
+}
+
+.tr-block-reveal--send {
+	right: calc(100% + 8px);
+}
+
+.tr-block-reveal--copy {
+	left: calc(100% + 8px);
+}
+
+.tr-block[data-swipe="send"] .tr-block-reveal--send,
+.tr-block[data-swipe="copy"] .tr-block-reveal--copy {
+	display: grid;
+}
+
+.tr-block[data-swipe-armed] .tr-block-reveal {
+	color: var(--accent-fg);
+	background: var(--accent);
+}
+
+.tr-block-gutter {
+	flex: none;
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	width: 14px;
+	padding-top: 9px;
+	border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-tap-highlight-color: transparent;
+	transition: background var(--dur-fast) var(--ease-out);
+}
+
+.tr-block-gutter:hover {
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.tr-block:not([data-block]) .tr-block-gutter {
+	cursor: default;
+	pointer-events: none;
+}
+
+.tr-block-check {
+	display: none;
+	place-items: center;
+	width: 16px;
+	height: 16px;
+	border: 1.5px solid var(--border-strong);
+	border-radius: 5px;
+}
+
+.tr-block[data-select-mode] .tr-block-gutter {
+	width: 34px;
+}
+
+.tr-block[data-select-mode] .tr-block-check {
+	display: grid;
+}
+
+.tr-block[data-selected] .tr-block-check {
+	color: var(--accent-fg);
+	background: var(--accent);
+	border-color: var(--accent);
+}
+
+.tr-block-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 4px;
+	padding: 8px 12px 8px 6px;
+}
+
+.tr-block--tool .tr-block-main,
+.tr-block--run .tr-block-main {
+	padding: 0;
+}
+
+.tr-block--run .tr-block-main {
+	padding: 2px 4px 2px 2px;
+}
+
+.tr-block--prompt .tr-block-main {
+	padding: 8px 14px 10px 6px;
+}
+
+/* ---- block headers ---- */
+
+.tr-block-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 28px;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.tr-block-head--label {
+	min-height: 22px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--fg-faint);
+	cursor: pointer;
+}
+
+.tr-block-head--tool {
+	position: sticky;
+	/* A sticky box is held inside the scroller's padding, so the header reaches for the top edge itself. */
+	top: calc(0px - var(--tr-pad-top, 0px));
+	z-index: 1;
+	padding: 3px 8px 3px 4px;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	background: var(--bg-raised);
+	/* Inside the block's 1px edge: a square corner would paint past the rounded one. */
+	border-radius: 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0;
+	cursor: pointer;
+}
+
+.tr-block-head--tool:has(.tr-block-toggle[aria-expanded="true"]) {
+	border-bottom-right-radius: 0;
+}
+
+.tr-block-toggle {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	color: var(--fg-faint);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+
+.tr-block-toggle:hover,
+.tr-block-toggle:focus-visible {
+	color: var(--fg);
+	background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+.tr-mark {
+	flex: none;
+}
+
+.tr-mark--ok {
+	color: var(--ok);
+}
+
+.tr-mark--err {
+	color: var(--err);
+}
+
+.tr-mark--pending {
+	width: 7px;
+	height: 7px;
+	margin: 0 3px;
+	background: var(--fg-faint);
+	border-radius: 50%;
+}
+
+.tr-block-label {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.tr-block-prompt {
+	flex: none;
+	color: var(--accent);
+}
+
+.tr-block-cmd {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--fg);
+}
+
+.tr-block-name {
+	flex: none;
+	font-size: 11px;
+	font-weight: 600;
 	color: var(--fg-muted);
 }
 
+/* One line of atoms (path, pattern, badges): spaced evenly, each truncating on its own. */
+.tr-block-sum {
+	min-width: 0;
+	display: flex;
+	align-items: baseline;
+	gap: 0.55em;
+	overflow: hidden;
+	white-space: nowrap;
+	font-size: 11.5px;
+	color: var(--fg-muted);
+}
+
+.tr-block-sum > * {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.tr-block-sum > .tv-badge,
+.tr-block-sum > .tv-badges {
+	flex: none;
+}
+
+.tr-block-exit {
+	flex: none;
+	font-size: 11px;
+	color: var(--err);
+}
+
+.tr-block-time {
+	flex: none;
+	font-size: 11px;
+	color: var(--fg-faint);
+}
+
+/* ---- block actions: quiet until the block is hovered, focused or selected ---- */
+
+.tr-block-actions {
+	flex: none;
+	display: inline-flex;
+	gap: 1px;
+	margin-left: auto;
+	opacity: 0;
+	transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.tr-block:hover .tr-block-actions,
+.tr-block:focus-within .tr-block-actions,
+.tr-block[data-selected] .tr-block-actions,
+.tr-block-actions[data-flash] {
+	opacity: 1;
+}
+
+/* Replies and folded runs have no header: their actions float over the corner. */
+.tr-block-actions--float {
+	position: absolute;
+	top: 6px;
+	right: 8px;
+	margin: 0;
+	background: var(--bg-raised);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	box-shadow: var(--shadow-card);
+}
+
+.tr-act {
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	color: var(--fg-faint);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+
+.tr-act:hover:not(:disabled),
+.tr-act:focus-visible {
+	color: var(--fg);
+	background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+.tr-act:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.tr-act[data-copied] {
+	color: var(--ok);
+}
+
+/* No hover on touch screens: the long-press sheet (and swipes) carry the actions. */
+@media (hover: none) {
+	.tr-block-actions {
+		display: none;
+	}
+	.tr-block-gutter {
+		width: 18px;
+	}
+	.tr-block-reveal {
+		width: 36px;
+		height: 36px;
+		margin-top: -18px;
+	}
+}
+
+/* ---- touch action sheet and the selection bar ---- */
+
+.tr-sheet-title {
+	overflow: hidden;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 500;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tr-sheet-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.tr-sheet-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 46px;
+	padding: 0 8px;
+	font-size: 15px;
+	color: var(--fg);
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.tr-sheet-row:hover:not(:disabled),
+.tr-sheet-row:active:not(:disabled) {
+	background: var(--hover);
+}
+
+.tr-sheet-row:disabled {
+	opacity: 0.4;
+}
+
+/* ---- reader: a block's whole text, in a column made for reading, selectable with the OS's own handles ---- */
+
+.tr-textsheet {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 12px;
+	min-height: 0;
+}
+
+.tr-textsheet-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: 20px 16px;
+	overflow: auto;
+	overscroll-behavior: contain;
+	font-size: 15px;
+	line-height: 1.65;
+	color: var(--fg);
+	background: var(--bg-overlay);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	-webkit-user-select: text;
+	user-select: text;
+	-webkit-touch-callout: default;
+}
+
+/* Lines past ~80 characters are hard to follow back to their start: the column stops there, centred. */
+.tr-textsheet-col {
+	max-width: 80ch;
+	margin: 0 auto;
+}
+
+/* Touch: 16px text, the size a finger reads and aims at. */
+@media (any-pointer: coarse) {
+	.tr-textsheet-body {
+		font-size: 16px;
+	}
+}
+
+.tr-selbar {
+	position: fixed;
+	bottom: 12px;
+	left: 50%;
+	z-index: 60;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: min(560px, calc(var(--view-w) - 24px));
+	padding: 8px 10px;
+	transform: translateX(-50%);
+	background: var(--glass);
+	backdrop-filter: blur(20px) saturate(170%);
+	-webkit-backdrop-filter: blur(20px) saturate(170%);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-overlay);
+	animation: rise var(--dur) var(--ease-out) backwards;
+}
+
+.tr-selbar-count {
+	margin-right: auto;
+	padding-left: 6px;
+	font-size: 13px;
+	white-space: nowrap;
+	color: var(--fg-muted);
+}
+
+.tr-selbar-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	white-space: nowrap;
+	height: 38px;
+	padding: 0 12px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--fg);
+	background: color-mix(in srgb, var(--fg) 7%, transparent);
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.tr-selbar-btn:disabled {
+	opacity: 0.4;
+}
+
+@media (max-width: 640px) {
+	.tr-selbar {
+		bottom: max(12px, var(--safe-bottom));
+		flex-wrap: wrap;
+		gap: 4px;
+		padding: 8px;
+	}
+	.tr-selbar-count {
+		padding-left: 4px;
+		font-size: 12px;
+	}
+	.tr-selbar-btn {
+		gap: 4px;
+		padding: 0 8px;
+	}
+}
+
+.tr-md blockquote {
+	margin: calc(10px * var(--reading-gap)) 0;
+	padding: 2px 16px;
+	border-left: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
+	border-radius: 2px;
+	color: var(--fg-muted);
+}
+
+/* Rows are told apart by hairlines and the header by a tint: there is no grid, and the table reads as part of the
+ * prose rather than as a spreadsheet pasted into it. */
 .tr-md table {
-	margin: 8px 0;
-	border-collapse: collapse;
-	font-size: 12.5px;
+	margin: calc(12px * var(--reading-gap)) 0;
+	border-collapse: separate;
+	border-spacing: 0;
+	font-size: calc(13px * var(--reading-scale));
 }
 
 /* Table cells need `anywhere` so long URLs/identifiers contribute a shrinkable
  * intrinsic width instead of expanding under the transcript's clipped overflow. */
 .tr-md th,
 .tr-md td {
-	padding: 3px 8px;
-	border: 1px solid var(--border);
+	padding: 8px 16px 8px 12px;
+	border-bottom: 1px solid var(--border);
 	overflow-wrap: anywhere;
 	text-align: left;
 	word-break: keep-all;
 }
 
-.tr-md th {
-	background: var(--bg-raised);
-	font-weight: 550;
+.tr-md tr:last-child > td {
+	border-bottom: 0;
 }
 
+.tr-md th {
+	border-bottom: 0;
+	background: color-mix(in srgb, var(--fg) 5%, transparent);
+	font-size: 0.94em;
+	font-weight: 600;
+	color: var(--fg-muted);
+}
+
+.tr-md th:first-child {
+	border-top-left-radius: var(--radius);
+	border-bottom-left-radius: var(--radius);
+}
+
+.tr-md th:last-child {
+	border-top-right-radius: var(--radius);
+	border-bottom-right-radius: var(--radius);
+}
+
+/* Links carry a faint underline that firms up under the pointer: they stay findable inside a paragraph without
+ * shouting. */
 .tr-md a {
 	color: var(--accent);
-	text-decoration: none;
+	text-decoration: underline;
+	text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 3px;
+	transition: text-decoration-color var(--dur-fast) var(--ease-out);
 }
 
 .tr-md a:hover {
-	text-decoration: underline;
+	text-decoration-color: currentColor;
 }
 
 .tr-md hr {
-	margin: 12px 0;
+	margin: calc(12px * var(--reading-gap)) 0;
 	border: none;
 	height: 1px;
 	background: var(--border);
@@ -422,18 +1655,27 @@
 /* ---- compact variant (agent drawer) ---- */
 
 .tr-root--compact {
-	padding: 12px 14px 16px;
-	font-size: 13px;
+	--tr-pad-top: 12px;
+	padding: var(--tr-pad-top) 10px 16px;
+	font-size: calc(13px * var(--reading-scale));
+	line-height: calc(var(--reading-leading) - 0.1);
 }
 
 .tr-root--compact .tr-row {
-	grid-template-columns: 52px 1fr;
-	gap: 0 8px;
-	padding: 3px 0;
+	gap: calc(4px * var(--reading-gap));
+	padding: calc(4px * var(--reading-gap)) 0;
 }
 
 .tr-root--compact .tr-gutter {
-	font-size: 10.5px;
+	font-size: 11px;
+}
+
+.tr-root--compact .tr-block--prompt {
+	max-width: 92%;
+}
+
+.tr-root--compact .tr-block-main {
+	padding: 6px 10px 6px 4px;
 }
 
 .tr-root--compact .tv-pre {
@@ -453,25 +1695,178 @@
 	}
 }
 
+/* A new row fades in over a short rise. Only the row animates, once, when it mounts: the text inside it is replaced as
+ * it streams, and animating that would replay on every token. */
+@keyframes tr-enter {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@keyframes tr-enter-sent {
+	from {
+		opacity: 0;
+		transform: translateY(8px) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
 /* ---- responsive mobile styles ---- */
 @media (max-width: 640px) {
 	.tr-row {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		padding: 8px 0;
+		padding: calc(5px * var(--reading-gap)) 0;
+	}
+	.tr-block--prompt {
+		max-width: 88%;
+	}
+	/* The edges around a reply are width the text could use: slimmer gutter, tighter inner padding. */
+	.tr-block-gutter {
+		width: 14px;
+	}
+	.tr-block-main {
+		padding-right: 10px;
+		padding-left: 4px;
 	}
 	.tr-root {
-		padding: 16px 14px 12px;
+		--tr-pad-top: 16px;
+		padding: var(--tr-pad-top) var(--chat-inset) 12px;
+		padding-left: max(var(--chat-inset), var(--safe-left));
+		padding-right: max(var(--chat-inset), var(--safe-right));
+		/* Momentum scrolling stays inside the transcript; the page never rubber-bands. */
+		overscroll-behavior: contain;
 	}
-	.tr-gutter,
-	.tr-row--user .tr-gutter {
-		text-align: left;
-		padding-top: 0;
-		font-size: 11px;
-		margin-bottom: 2px;
+	/* Sideways scrolling inside a vertical scroller is fiddly with a thumb: wrap code. */
+	.tr-md pre {
+		padding: 2px 12px 12px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
-	.tr-gutter:empty {
+	.tr-md pre code {
+		white-space: inherit;
+		font-size: calc(12.5px * var(--reading-scale));
+	}
+	/* Wide tables scroll as one block rather than crushing every column to a sliver. */
+	.tr-md table {
+		display: block;
+		max-width: 100%;
+		overflow-x: auto;
+		font-size: calc(13px * var(--reading-scale));
+	}
+	.tr-md th,
+	.tr-md td {
+		min-width: 8ch;
+		max-width: calc(var(--view-w) * 0.7);
+		overflow-wrap: break-word;
+		word-break: normal;
+	}
+}
+
+/* ---- touch: finger-sized controls (44px), without growing the visible chrome ---- */
+@media (pointer: coarse) {
+	.tr-block-head--tool {
+		min-height: 44px;
+		padding: 0 8px 0 0;
+	}
+	.tr-block-toggle {
+		width: 44px;
+		height: 44px;
+	}
+	.tr-run-head {
+		min-height: 44px;
+	}
+	.tr-turn-btn {
+		height: 44px;
+		padding: 0 12px;
+	}
+	.tr-jump,
+	.tr-new-pill,
+	.tr-earlier,
+	.tr-trimmed-show {
+		height: 44px;
+		padding: 0 18px;
+	}
+	.tr-queued {
+		align-items: center;
+	}
+	.tr-queued-cancel {
+		width: 44px;
+		height: 44px;
+		margin: -10px -12px -10px 0;
+	}
+	.tr-selbar-btn {
+		height: 44px;
+	}
+	.tr-think-head {
+		padding: 12px 8px;
+		margin: -12px -8px;
+	}
+	.tr-copy::before {
+		content: "";
+		position: absolute;
+		inset: -10px -8px;
+	}
+}
+
+/* A phone's column is too narrow to spare the label: the arrow alone, named by its tooltip and aria-label. */
+@media (max-width: 640px) {
+	.tr-jump:has(.tr-jump-label) {
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		justify-content: center;
+	}
+	.tr-jump-label {
 		display: none;
+	}
+}
+
+/* ---- hidden messages: a thin marker between hairlines, and dimmed blocks while shown in place ---- */
+
+.tr-hidden {
+	margin: 6px 0;
+}
+
+.tr-hidden[data-revealed] {
+	color: var(--fg-muted);
+}
+
+.tr-hidden-btn {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	padding: 0 10px;
+	font-size: 11.5px;
+	color: var(--fg-muted);
+	background: var(--bg-raised);
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	cursor: pointer;
+}
+
+.tr-hidden-btn:hover {
+	color: var(--fg);
+}
+
+.tr-block[data-hidden] {
+	opacity: 0.55;
+	border-style: dashed;
+}
+
+@media (any-pointer: coarse) {
+	/* Finger-sized without growing the thin marker. */
+	.tr-hidden-btn::before {
+		content: "";
+		position: absolute;
+		inset: -12px -6px;
 	}
 }

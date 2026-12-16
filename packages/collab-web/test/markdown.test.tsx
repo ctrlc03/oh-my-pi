@@ -11,6 +11,22 @@ it("preserves tree-shaped soft breaks in paragraphs and tight list items", () =>
 	expect(render("- Decision:\n  │   └── detail")).toContain("<li>Decision:<br>│   └── detail</li>");
 });
 
+it("leaves a relative image without an address for the viewer to fill in, and keeps an absolute one as it is", () => {
+	const html = render('![Logo "v2"](docs/logo.png)\n\n![Remote](https://example.com/a.png)');
+	expect(html).toContain('<img data-md-src="docs/logo.png" alt="Logo &quot;v2&quot;">');
+	expect(html).not.toContain(' src="docs/logo.png"');
+	expect(html).toContain('src="https://example.com/a.png"');
+});
+
+it("turns links to files on the host into file links instead of addresses on the app's origin", () => {
+	const html = render("[`ROADMAP.md`](ROADMAP.md) [plan](docs/DA_PLAN.md#costs) [abs](/Users/me/a.ts)");
+	// A relative href would resolve against the page and 404.
+	expect(html).not.toContain('href="ROADMAP.md"');
+	for (const file of ["ROADMAP.md", "docs/DA_PLAN.md#costs", "/Users/me/a.ts"]) {
+		expect(html).toContain(`data-md-file="${file}"`);
+	}
+});
+
 it("strips allowed text and advisory wrappers, but escapes unsafe markup and entities", () => {
 	const html = render(
 		'<advisory severity="info">Keep this advice.</advisory>\n<span>&lt;▃&gt;</span> <text>inline</text> <img src=x>',

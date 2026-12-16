@@ -9,6 +9,18 @@
 	margin: 0;
 }
 
+/* The window in layout px. A viewport unit is zoomed along with everything else (so `100vw` overflows a page zoomed
+ * to 150% by half), and the stylesheets use these instead of vw/vh/dvh. At zoom 1 they are the units themselves.
+ * The same goes for the device's safe-area insets, which are physical px: use `--safe-*`, never `env()`. */
+:root {
+	--view-w: calc(100vw / var(--ui-zoom, 1));
+	--view-h: calc(100dvh / var(--ui-zoom, 1));
+	--safe-top: calc(env(safe-area-inset-top, 0px) / var(--ui-zoom, 1));
+	--safe-bottom: calc(env(safe-area-inset-bottom, 0px) / var(--ui-zoom, 1));
+	--safe-left: calc(env(safe-area-inset-left, 0px) / var(--ui-zoom, 1));
+	--safe-right: calc(env(safe-area-inset-right, 0px) / var(--ui-zoom, 1));
+}
+
 html {
 	height: 100%;
 	-webkit-text-size-adjust: 100%;
@@ -51,6 +63,24 @@ button {
 	cursor: pointer;
 }
 
+/* The app's default hover pace: colours ease under the pointer instead of snapping. Element selectors are the weakest
+ * in the cascade, so any rule that sets its own `transition` (a panel sliding, a bar growing) replaces this wholesale. */
+button,
+a,
+summary,
+input,
+textarea,
+select,
+[role="button"],
+[role="tab"],
+[role="menuitem"],
+[role="option"] {
+	transition:
+		background-color var(--dur-fast) var(--ease-out),
+		border-color var(--dur-fast) var(--ease-out),
+		color var(--dur-fast) var(--ease-out);
+}
+
 a {
 	color: var(--accent);
 }
@@ -61,10 +91,10 @@ kbd {
 	font-family: var(--font-mono);
 }
 
+/* The outline follows each element's own radius, so pills stay pills when focused. */
 :focus-visible {
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
-	border-radius: 4px;
 }
 
 input,
@@ -76,10 +106,10 @@ textarea {
 	background: var(--accent-muted);
 }
 
-/* subtle scrollbars */
+/* subtle scrollbars: a faint thumb that still reads on every surface */
 * {
 	scrollbar-width: thin;
-	scrollbar-color: var(--border-strong) transparent;
+	scrollbar-color: color-mix(in srgb, var(--fg-faint) 55%, transparent) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -88,7 +118,7 @@ textarea {
 }
 
 *::-webkit-scrollbar-thumb {
-	background: var(--border-strong);
+	background: color-mix(in srgb, var(--fg-faint) 55%, transparent);
 	border: 2px solid transparent;
 	background-clip: padding-box;
 	border-radius: 999px;

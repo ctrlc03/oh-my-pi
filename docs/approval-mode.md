@@ -101,6 +101,98 @@ Policy strings are trimmed and case-normalized. Invalid user values are ignored.
 
 Approval is resolved again after extension `tool_call` handlers revise the input, against the arguments that will actually execute. When `toolInterceptor.enabled` is `true`, `toolInterceptor.rules` also run before the interactive approval prompt (after `resolveApproval` on the effective arguments) so intercepted calls are refused with guidance without prompting the user. A deny blocks execution before a prompt; a call that still requires a prompt fails rather than silently allowing it when no interactive UI is available.
 
+## Path rules
+
+`tools.approval` is per tool. To control which *paths* the file tools may touch, add `tools.pathRules` and, optionally, `tools.outsideProject`. They cover `read`, `edit`, `write`, `ast_edit`, `ast_grep`, `grep`, `glob`, and `find`; they do not cover `bash`, `eval`, or other tools that can reach files indirectly (use `bash.patterns` and `tools.approval.<tool>` for those). Both default to "no restriction".
+
+```yaml
+tools:
+  outsideProject: prompt # allow (default) | prompt | deny
+  pathRules:
+    - glob: "**/.env.example" # exceptions go first
+      action: allow
+    - glob: "**/.env*"
+      action: deny
+    - glob: "~/.ssh/**"
+      action: deny
+    - glob: "infra/**"
+      tools: [edit, write, ast_edit]
+      action: prompt
+```
+
+Each rule has a `glob`, an `action` (`allow`, `deny`, `prompt`), and optionally `tools` (default: every file tool above; `search` is accepted for `grep`). Malformed rules are ignored with a warning in the log.
+
+**Order.** Rules are evaluated in order and the **first matching rule wins** (the same as `bash.patterns`). Put exceptions before the broader rule they carve out of: `.env.example` above allows it while `.env*` stays denied; with the two swapped the deny would win.
+
+**Matching.** The path is normalised (`..` and `.` folded, `~` expanded, relative to the session cwd) and tested in its absolute form and relative to the cwd and repo root. Globs use [Bun.Glob](https://bun.sh/docs/api/glob) syntax. A glob without `/` matches the basename at any depth (`.env*` behaves like `**/.env*`), a glob that matches a directory covers everything beneath it, and `~/` expands to the home directory. Matching is case-insensitive on macOS and Windows.
+
+**Symlinks.** A path is judged twice, as spelled and with symlinks resolved, and the stricter verdict wins (`deny` over `prompt` over `allow`). A link inside the project to a denied file is denied, and a link that leads out of the project counts as outside it. Missing files are resolved through their existing parents, including dangling links, so a write cannot use a link to escape.
+
+**Actions.**
+
+- `deny`: the tool call is refused with a message naming the matching rule. Deny is honored in every approval mode, including `yolo`.
+- `prompt`: the usual approval prompt (in a collab session it reaches guests as other prompts do). It is honored in every mode, including `yolo`; without an interactive UI the call fails like any unanswerable prompt.
+- `allow`: no restriction from the path rules, and exempt from `tools.outsideProject`. It is not an approval grant: `tools.approvalMode` and `tools.approval` still decide whether the call prompts.
+
+**Outside the project.** `tools.outsideProject` applies to paths that match no rule and lie outside the session cwd, its repo root (a repo rooted at your home directory is ignored), and any additional workspace directories. `allow` keeps today's behavior. Internal URLs such as `local://` and `artifact://` are the harness's own resources and are not counted as outside. Directory listings from `read` show entry names only and are not filtered.
+
+**Search tools.** `grep`, `glob`, `find`, and `ast_grep` do not fail when a denied path is in scope; matches under denied paths are removed from the results (for `find`, the files are never listed or sent to the judge) and a note says how many paths were omitted. A path matching a `prompt` rule is omitted the same way unless the search root itself was a `prompt` match you approved; naming the path directly triggers the prompt. A `prompt` match on the search root asks before the search runs. `ast_edit` cannot filter a rewrite after the fact: it refuses when its preview reaches a protected file, so narrow `paths`. The limit on results is applied before filtering, so a search that mostly matches denied files may return fewer results than requested.
+
+`tools.pathRules` is an approval policy for the agent's file tools, not a sandbox: a program started through `bash` or `eval` has the process's own file access. To bound what shell commands can touch, turn on the [shell sandbox](./sandbox.md) (`sandbox.mode`), which also reads the `deny` rules of `tools.pathRules`.
+
+## Always allow and deny always
+
+When a prompt comes from the approval mode itself (`always-ask`, or `write` for an exec-tier tool), it offers five choices instead of Approve / Deny:
+
+| Choice                        | Effect                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| Allow once                    | Runs this call only.                                                                         |
+| Always allow (this session)   | Saves an allow rule in memory; it ends with the session (a resumed session starts with none). |
+| Always allow (this project)   | Saves an allow rule for this project in your agent directory (`approval-grants/`), so later sessions in the project use it. |
+| Deny                          | Refuses this call only.                                                                      |
+| Deny always (this project)    | Saves a deny rule to the project file; matching calls are refused without asking.             |
+
+The rule is the narrowest one that still covers what you approved:
+
+- **`bash`**: a command prefix. `bun test src/a.test.ts` becomes `bun test *`, `bun run build --watch` becomes `bun run build *`; programs with subcommands (`bun`, `npm`, `cargo`, `git`, `docker`, `gh`, `make`, …) keep the subcommand, any other program keeps the exact command line. A pattern ending in ` *` also matches the bare prefix (`bun test`). In the TUI an editor opens pre-filled with the pattern before a session or project rule is saved; Esc, or a pattern that no longer matches the command you just approved, runs the call once and saves nothing. A compound or shell-controlled line (`&&`, `|`, `;`, redirects, `$(…)`, globs) offers no always-allow rule, and an allow rule never matches such a line.
+- **`edit` and `write`**: a path grant for the real, absolute path of each file the call changes (move destinations included; at most 8 files). It is stored in the grant list, not as a `tools.pathRules` allow rule, which only exempts a path from rules and `tools.outsideProject` and does not approve the call. A call with several targets is covered only when every target is, and a path reached through a symlink is judged by where it really points.
+- **every other tool**: a whole-tool grant (`*`).
+
+A saved rule is consulted by the approval flow and answers only a prompt the approval mode raised. It never overrides an explicit restriction: a `deny` or `prompt` in `tools.approval`, a tool's own deny/prompt policy, a `tools.pathRules` or `tools.outsideProject` decision, a `bash.patterns` rule, a critical-command prompt, a computer-use safety check, or a sandbox escalation prompt still decides, and those prompts offer only Allow once / Deny. A deny rule is the exception in the other direction: it refuses a matching call under every mode (including `yolo`) and beats an allow rule.
+
+`/approvals` lists the saved rules (session and project), `/approvals remove <number|id>` deletes one and `/approvals clear [session|project]` deletes a scope. Project rules live in `<agent dir>/approval-grants/<project name>-<hash of the real project path>.json` (`/approvals` prints the path), never inside the repository: a project directory is untrusted, so a cloned repository cannot ship rules and a command or write-tier tool call that creates a file there cannot grant itself approval. The file starts with a `managedBy` note and marks each rule `"source": "approval-prompt"`; it is rewritten atomically, re-read when it changes (so another session's new rule applies without a restart), and an unreadable file is ignored. It is separate from `config.yml`, which omp never rewrites. Moving or renaming the project directory starts with no project rules.
+
+Each decision is recorded in a `tool-approval` custom session entry, `{ toolCallId, tool, approved, by: "tui" | "guest" | "grant", choice, reason? }`; a call answered by a saved rule records `by: "grant"`.
+
+Limits: a subagent has its own approval runner, so session rules are not shared with it (project rules are, through the file); `ast_edit`, `eval` and the other non-`edit`/`write` tools get a whole-tool grant, not a path or command rule.
+
+**Collab.** The prompt reaches writers in the web app through the usual `ui-request`; the app shows the same five choices when the host advertises `approval-grants` (see [Collab](./collab.md#tool-approval-choices)). Whoever answers first wins. A guest's session rule is saved; a guest's project choice (Always allow or Deny always) is applied to that call only, with a warning, unless the host sets `collab.guestsCanSaveApprovals` (default `false`). Read-only links never receive the prompt.
+
+## Sandbox escalation
+
+With `sandbox.mode` on, the `bash` tool takes `escalate` (`network` or `full`) and `justification`. An escalated call always prompts, even in `yolo`, and saved "Always allow" grants do not answer it; a call with no justification is refused. `sandbox.autoEscalate: true` removes the prompt. The `eval` tool, which the sandbox does not cover, also prompts while the sandbox is on. See [Shell sandbox](./sandbox.md#escalation).
+
+A prompt that a tool declares itself (sandbox escalation, `schedule` creation, `bash.patterns` `prompt` rules) is also asked when the call is dispatched through `write xd://<tool>`, in every mode including `yolo`: the outer `write` prompt only covers the tool's tier, not what the call asks for.
+
+## Agent profiles
+
+An [agent profile](./profiles.md) can set `approvalMode`, per-tool `approval` and path rules for as long as it is active. It only adds to what you configured: a `deny` in `tools.approval`, `tools.pathRules`, `tools.outsideProject` or `bash.patterns` keeps applying under every profile, and a profile's `approvalMode` never loosens one set by `--approval-mode`/`--yolo` (the stricter of the two applies).
+
+## Claude Code permissions
+
+With `claude.permissions` set to `user` or `all` (default `off`; see [Settings](./settings.md#claude-code-hooks-and-permissions)), the `permissions.allow` / `deny` / `ask` lists of Claude Code's `settings.json` files (`~/.claude/settings.json`, `<project>/.claude/settings.json`, `<project>/.claude/settings.local.json`) are mapped onto omp's own policy surfaces when a session starts. The mapped rules live in the session's runtime-override layer: they are never written to your config files and last only for that session.
+
+| Claude rule                                                                    | Becomes                                                                                                                  |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `Bash(git push:*)`, `Bash(npm run test)`, `Bash(git diff *)`                   | `bash.patterns`: `git push` and `git push *` (the `:*` prefix form), `npm run test`, `git diff *`. `ask` is `prompt`.   |
+| `Read(./.env)`, `Edit(secrets/**)`, `Write(src/**)`, `Grep(...)`, `Glob(...)`  | `tools.pathRules`. `Read` covers `read`, `grep`, `glob`, `find`, `ast_grep`; `Edit`, `Write`, `MultiEdit`, and `NotebookEdit` all cover `edit`, `write`, and `ast_edit`. |
+| `Bash`, `Edit`, `Write`, `WebSearch`, `Task`, `TodoWrite`, `mcp__server__tool`  | `tools.approval.<tool>` (`mcp__server__tool` becomes `mcp__<server>_<tool>`).                                           |
+| `WebFetch`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__*`    | Enforced by the Claude hook extension at `tool_call`: `deny` blocks, `ask` prompts (blocks without a UI). URL `read` calls count as `WebFetch`. |
+
+Path specifiers follow Claude: `./x` and `x` are relative to the project, `/x` is relative to the project root, `//x` is absolute, and `~/x` is under the home directory; a glob without `/` matches that name at any depth, per [path rules](#path-rules). Rules with no omp equivalent (for example `Task(explore)`) are skipped with a warning; `defaultMode` and `additionalDirectories` are ignored.
+
+**Precedence.** Claude evaluates deny, then ask, then allow. `bash.patterns` and `tools.pathRules` are first-match lists, so the mapped rules are placed Claude's `deny` rules first, then your own rules up to and including your last `deny`, then Claude's `ask` rules, then the rest of your rules, then Claude's allow rules: a Claude `deny` always applies, a Claude `ask` can never turn one of your own `deny` rules into an approvable prompt, and a Claude `allow` never overrides a rule you wrote for omp. For `tools.approval` the stricter of your value and Claude's wins (`deny` over `prompt` over `allow`). Grants follow the target surface: a `Bash(...)` allow becomes a `bash.patterns` allow, which approves a matching simple command at the `write` tier, while path-rule `allow`s and `allow` rules for `WebFetch` and server-wide MCP entries grant nothing (`tools.approvalMode` still decides whether the call prompts). The limits of [`bash.patterns`](#safety-overrides) and [path rules](#path-rules) apply (neither is containment).
+
 ## Safety overrides
 
 A tool can force a prompt with object-form approval:
@@ -151,6 +243,8 @@ In the interactive UI the prompt docks above the composer until answered with a 
 With `tools.approvalKeys: strict`, only a click, the approve key (`Ctrl+Enter`/`Ctrl+Q`) and `Esc` answer the prompt: `Enter` does nothing, not even send a draft (so a habitual `Enter` cannot approve, deny, or send a half-written message), and the arrow keys stay the composer's. The highlight stays on the approve choice while you type, and the dim hints list only the approve and deny keys.
 
 An Ask and remember prompt with grants lists the **Remember across sessions** toggle and the grant choices above **Approve Once**, which is highlighted on mount. `Enter` on the toggle flips it, and the grant labels switch to their **Always …** forms. `Ctrl+Enter` still approves only this call.
+
+The `schedule` tool (see [schedule](./tools/schedule.md)) prompts for every `create` in every mode, `yolo` included, and ignores a user `allow` policy (a `deny` still applies); its details show the cron in words, the zone and the next three run times.
 
 ## Defining approval on tools
 

@@ -83,7 +83,7 @@ Compaction/context maintenance can run in six ways:
 ACP sessions forward automatic maintenance as JSON-RPC extension notifications:
 
 | Method | Params |
-| --- | --- |
+| ----------------------- | ------------------------------------------------------------------------------------------------- |
 | `_omp/compaction/start` | `sessionId`, `reason`, `action` |
 | `_omp/compaction/end` | `sessionId`, `action`, `aborted`, `willRetry`, optional `skipped`, `errorMessage`, `tokensBefore` |
 
@@ -227,6 +227,14 @@ Threshold, incomplete-output, and overflow recovery advance to the next configur
 Manual and automatic shakes append edits to the current branch. Future model requests replay those edits, including after a restart. The transcript keeps the original messages and shows a compaction divider; a fork from before the divider keeps its original context. This is context reduction, not deletion from the session file.
 
 `/shake thinking` excludes reasoning blocks and hidden notes that quote interrupted reasoning from the model context. It preserves blocks the current provider still replays natively and reports them as kept. Even without a shake, models that reject quoted reasoning do not receive those notes when resuming a session.
+
+### Pruning chosen items (`/context`)
+
+`/context` ranks what fills the context window: individual tool results (`bash bun test`, `grep …`), `read` results aggregated per file (every `read` of one path, selector suffix stripped, plus `@file` mention contents, count as one row), image attachments per message, each system prompt part and each tool schema. Every row shows a token estimate and its share of the anchored used-token count; the top 12 are listed in the report (`describeContextUsage` for the TUI, the ACP/RPC text report) and the ranks are numbered over the full list.
+
+`/context prune <rank>[,<rank>…]` (rank numbers or item ids such as `tr:<entryId>` / `file:<path>`) prunes the rows. Bare `/context prune` in the TUI opens a selector listing the prunable rows, one pick at a time, until Esc. System prompt parts and tool schemas are shown but cannot be pruned. Pruning is refused while a response, compaction, or command is still running, since it would rewrite messages the turn is still producing.
+
+Pruning goes through the same elision as shake (`shake("elide")` with an `entryIds` filter, no protected recent window and no minimum saving): the tool result stays in the transcript, so every tool call keeps its result and the provider payload stays valid, but its content becomes a `[shaken ~N tokens — recover: artifact://<id>]` placeholder, `prunedAt` is set, and the original is saved as an artifact. `@file` mention contents get the same placeholder. Image attachments are removed from their message (the message stays; the pixels are not recoverable, as with the idle image drop). The rewrite is persisted as anchored history rewrite entries, so it survives resume, and the reported usage drops immediately rather than waiting for the next provider response. Skill-read results, plan content and anything inside the keep boundary after the latest compaction are not offered. Pruned rows are not offered again.
 
 ### Snapcompact method
 

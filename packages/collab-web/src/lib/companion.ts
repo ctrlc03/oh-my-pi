@@ -1176,6 +1176,8 @@ export type CompanionRequest =
 			highStakes?: boolean;
 			/** New omp sessions only (needs `canPrivate`): launch with `--private`, so every model call stays on this computer's allowlisted local providers. Ignored for vendor agents and for resumes. */
 			private?: boolean;
+			/** New omp sessions only (needs `canName`): the session's name (`omp --session-name`), one line of at most 120 characters. Ignored for vendor agents and for resumes. */
+			name?: string;
 			worktree?: { branch?: string };
 			scratch?: { hint?: string };
 			prompt?: string;
@@ -1395,6 +1397,8 @@ export type CompanionReply =
 			canHighStakes?: boolean;
 			/** The companion can start private sessions (`private` on `start`, `private` on a host). Follows `canStart`. */
 			canPrivate?: boolean;
+			/** The companion names new omp sessions it starts (`name` on `start`). Follows `canStart`. */
+			canName?: boolean;
 			/** The companion can write, argue and store sparring sessions (`spar-*` requests). */
 			canSpar?: boolean;
 			/** The companion can run, review and store design bake-offs (`bakeoff-*` requests). */
@@ -1738,6 +1742,8 @@ export interface CompanionSnapshot {
 	canHighStakes: boolean;
 	/** The companion can start private sessions (omp with `--private`). */
 	canPrivate: boolean;
+	/** The companion names new omp sessions it starts (`name` on `start`). */
+	canName: boolean;
 	/** The companion can write, argue and store sparring sessions on code changes and designs. */
 	canSpar: boolean;
 	/** The companion can run, review and store design bake-offs. */
@@ -1882,6 +1888,7 @@ export const INITIAL_SNAPSHOT: CompanionSnapshot = {
 	canQuizTopic: false,
 	canHighStakes: false,
 	canPrivate: false,
+	canName: false,
 	canSpar: false,
 	canBakeoff: false,
 	canBakeoffPatch: false,
@@ -2379,11 +2386,11 @@ export class CompanionClient {
 
 	/** Remove the due worktrees at `paths` (from `gitSettings().due`); the companion checks each again and reports the ones it refused (needs `canGitFlow`). */
 	async cleanupWorktrees(paths: string[]): Promise<WorktreeCleanupReply> {
-		const { t: _t, reqId: _reqId, ...reply } = await this.#call(
-			{ t: "worktree-cleanup", paths },
-			"worktree-cleanup",
-			GIT_CLEANUP_TIMEOUT_MS,
-		);
+		const {
+			t: _t,
+			reqId: _reqId,
+			...reply
+		} = await this.#call({ t: "worktree-cleanup", paths }, "worktree-cleanup", GIT_CLEANUP_TIMEOUT_MS);
 		return reply;
 	}
 
@@ -2747,6 +2754,8 @@ export class CompanionClient {
 			highStakes?: boolean;
 			/** New omp sessions only (needs `canPrivate`): see the `start` request. */
 			private?: boolean;
+			/** New omp sessions only (needs `canName`): see the `start` request. */
+			name?: string;
 			worktree?: { branch?: string };
 			scratch?: { hint?: string };
 			prompt?: string;
@@ -2904,6 +2913,7 @@ export class CompanionClient {
 				canQuizTopic: frame.canQuizTopic ?? false,
 				canHighStakes: frame.canHighStakes ?? false,
 				canPrivate: frame.canPrivate ?? false,
+				canName: frame.canName ?? false,
 				canSpar: frame.canSpar ?? false,
 				canBakeoff: frame.canBakeoff ?? false,
 				canBakeoffPatch: frame.canBakeoffPatch ?? false,

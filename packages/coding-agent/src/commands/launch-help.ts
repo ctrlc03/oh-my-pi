@@ -82,6 +82,9 @@ export const launchHelp = {
 		"session-id": Flags.string({
 			description: "Open the session with this ID (a lowercase UUID), or start one under it",
 		}),
+		"session-name": Flags.string({
+			description: "Name the session, as /rename does; the automatic title never replaces it",
+		}),
 		"no-session": Flags.boolean({ description: "Don't save session (ephemeral)" }),
 		models: Flags.string({
 			description: `Comma-separated model patterns for ${formatKey("ctrl+p", { preset: "ascii", platform: keyHintPlatform() })} cycling`,

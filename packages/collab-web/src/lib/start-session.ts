@@ -18,6 +18,8 @@ export interface StartDraft {
 	highStakes?: boolean;
 	/** Only this computer's local models: no Claude, no web search (needs `canPrivate`). Ignored for vendor agents. */
 	private?: boolean;
+	/** The session's name; empty or absent: omp titles it from the first prompt (needs `canName`). Ignored for vendor agents. */
+	name?: string;
 	/** Work on a new branch in its own git worktree. */
 	worktree: boolean;
 	/** The worktree's branch name; empty for the default. */
@@ -41,6 +43,8 @@ export interface StartTarget {
 	highStakes?: boolean;
 	/** New sessions only: a resumed session keeps the privacy it was stored with. */
 	private?: boolean;
+	/** New omp sessions only: the session's name. */
+	name?: string;
 	worktree?: { branch?: string };
 	/** A session without a project; `hint` names its folder. */
 	scratch?: { hint?: string };
@@ -73,12 +77,15 @@ export function startsPrivate(wanted: boolean, canPrivate: boolean, agent: strin
 
 /** The new session the draft asks for. A worktree needs a repository: a folder without a project never gets one. */
 export function newSessionTarget(draft: StartDraft): StartTarget {
-	const hint = draft.prompt.trim() || undefined;
+	const name = (draft.agent === null && draft.name?.trim()) || undefined;
+	// A folder without a project is named after the session when it has a name.
+	const hint = name ?? (draft.prompt.trim() || undefined);
 	return {
 		cwd: draft.cwd,
 		sandboxed: draft.sandboxed,
 		highStakes: draft.highStakes === true && draft.agent === null ? true : undefined,
 		private: draft.private === true && draft.agent === null ? true : undefined,
+		name,
 		worktree: draft.worktree && !isProjectless(draft.cwd) ? { branch: draft.branch.trim() || undefined } : undefined,
 		scratch: draft.cwd === NO_PROJECT ? { hint } : undefined,
 		...(draft.agent === null
@@ -94,6 +101,7 @@ export function startOptions(target: StartTarget, extra: { prompt?: string; forc
 		sandboxed: target.sandboxed || undefined,
 		highStakes: target.highStakes || undefined,
 		private: target.private || undefined,
+		name: target.name,
 		worktree: target.worktree,
 		scratch: target.scratch,
 		agent: target.agent,
@@ -106,10 +114,10 @@ export function startOptions(target: StartTarget, extra: { prompt?: string; forc
 
 /**
  * The draft that follows a background start: the same folder and workspace mode, nothing typed. A worktree
- * branch name belongs to the session that took it (the next worktree needs its own), so it goes back to the default.
+ * branch name and a session name belong to the session that took them, so they go back to the default.
  */
 export function nextDraft(draft: StartDraft): StartDraft {
-	return { ...draft, prompt: "", branch: "" };
+	return { ...draft, prompt: "", branch: "", name: "" };
 }
 
 /** A line of a prompt for naming the session that started from it: its first words, shortened. */

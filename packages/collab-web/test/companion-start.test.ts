@@ -135,6 +135,25 @@ describe.skipIf(tmuxBin === null)("launchInTmux with a real tmux", () => {
 		).rejects.toThrow("invalid model");
 	});
 
+	it("passes the session name as one --session-name= argument before the prompt, even one that reads as a flag", async () => {
+		await fs.rm(path.join(root, "out"), { force: true });
+		await launchInTmux({
+			tmux: wrapper,
+			ompBin: fakeOmp,
+			overlayPath: path.join(root, "overlay.yml"),
+			promptDir: path.join(root, "run"),
+			cwd: root,
+			prompt: "fix it",
+			sessionName: "--yolo #(touch pwned4) $HOME",
+		});
+		const lines = (await report()).trim().split("\n");
+		const at = lines.indexOf("[--session-name=--yolo #(touch pwned4) $HOME]");
+		expect(at).toBeGreaterThan(0);
+		expect(at).toBeLessThan(lines.indexOf("[--]"));
+		expect(lines).not.toContain("[--yolo]");
+		expect(await Bun.file(path.join(root, "pwned4")).exists()).toBe(false);
+	});
+
 	it("runs a vendor agent's host with every value as its own argument and hands over the prompt file", async () => {
 		const folder = path.join(root, "a folder; touch pwned2 #{session_name}");
 		await fs.mkdir(folder);

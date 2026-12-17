@@ -114,6 +114,8 @@ export interface TmuxLaunch {
 	model?: string;
 	/** A new private omp session (`omp --private`): every model call stays on the providers `private.providers` allows. Not for a vendor agent or a resume. */
 	private?: boolean;
+	/** A new omp session's name (`omp --session-name`, from {@link parseStartName}). Not for a vendor agent or a resume. */
+	sessionName?: string;
 	/** Run a vendor agent's host (`scripts/foreign/host-main.ts`) instead of omp; `ompBin`, `overlayPath` and `sandbox` then go unused (a vendor agent never runs sandboxed). */
 	foreign?: ForeignLaunch;
 	/**
@@ -256,6 +258,8 @@ export async function launchInTmux(launch: TmuxLaunch): Promise<{ name: string; 
 				...(launch.maxCostUsd !== undefined ? ["--max-cost", String(launch.maxCostUsd)] : []),
 				...(launch.model !== undefined ? ["--model", launch.model] : []),
 				...(launch.private === true ? ["--private"] : []),
+				// The `=` form: a name that starts with `-` is still the flag's value.
+				...(launch.sessionName !== undefined ? [`--session-name=${launch.sessionName}`] : []),
 			];
 	// tmux format-expands `-c` (`#(cmd)` would run in the tmux server, outside any sandbox), so the folder is never a
 	// tmux argument: the shell enters it from a positional parameter, which tmux passes on untouched.
@@ -421,6 +425,18 @@ export function createKeyedLock(): <T>(key: string, task: () => Promise<T>) => P
 
 /** Longest first prompt a `start` request may carry. */
 export const MAX_START_PROMPT_CHARS = 20_000;
+
+/** Longest session name a `start` request may carry. */
+export const MAX_START_NAME_CHARS = 120;
+
+/** The `name` of a `start` request: one line of trimmed text, or undefined when there is none. */
+export function parseStartName(value: unknown): string | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value !== "string" || value.includes("\0")) throw new Error("invalid session name");
+	const name = value.replace(/\s+/g, " ").trim();
+	if (name.length > MAX_START_NAME_CHARS) throw new Error(`the name is over ${MAX_START_NAME_CHARS} characters`);
+	return name === "" ? undefined : name;
+}
 
 /** The `prompt` of a `start` request: its trimmed text, or undefined when there is none. */
 export function parseStartPrompt(value: unknown): string | undefined {

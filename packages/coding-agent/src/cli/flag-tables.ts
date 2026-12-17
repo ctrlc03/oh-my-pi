@@ -63,6 +63,8 @@ const STRING_FIELDS = {
 	"--session-dir": "sessionDir",
 	/** Open the session carrying this id (a lowercase UUID), or start one under it instead of a minted id. */
 	"--session-id": "sessionId",
+	/** Name the session as `/rename` does: a title the automatic one never replaces. */
+	"--session-name": "sessionName",
 	"--export": "export",
 	"--output-schema": "outputSchema",
 } as const;

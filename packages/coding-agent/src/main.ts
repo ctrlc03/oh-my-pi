@@ -2609,6 +2609,10 @@ export async function runRootCommand(
 			throw error;
 		}
 		recordSessionActivation(session.sessionManager);
+		// `--session-name`: a user title, which the automatic one never replaces.
+		if (parsedArgs.sessionName !== undefined) {
+			await session.sessionManager.setSessionName(parsedArgs.sessionName, "user");
+		}
 		scheduleMarketplaceAutoUpdate(marketplaceAutoUpdateOptions);
 
 		// Cold revive: a `parked` subagent restored from disk has no in-memory reviver, so install one bound to

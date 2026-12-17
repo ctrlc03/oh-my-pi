@@ -130,6 +130,7 @@ export function StartSessionSheet({
 	const canForeign = computer?.snap.canForeign ?? false;
 	const canHighStakes = computer?.snap.canHighStakes ?? false;
 	const canPrivate = computer?.snap.canPrivate ?? false;
+	const canName = computer?.snap.canName ?? false;
 	const loadAgents = useCallback(
 		() => (canForeign && client !== null ? client.requestAgents() : Promise.resolve<CompanionAgent[]>([])),
 		[client, canForeign],
@@ -165,6 +166,7 @@ export function StartSessionSheet({
 	const [isPrivate, setIsPrivate] = useState(false);
 	const [worktree, setWorktree] = useState(false);
 	const [branch, setBranch] = useState("");
+	const [sessionName, setSessionName] = useState("");
 	const [prompt, setPrompt] = useState(initial?.prompt ?? "");
 	const [error, setError] = useState<string | null>(null);
 	const [fan, setFan] = useState(false);
@@ -223,6 +225,8 @@ export function StartSessionSheet({
 	// Vendor agents' model calls go to their vendors: only omp sessions offer Private, and only on a companion that launches `--private`.
 	const canPrivateHere = startsPrivate(true, canPrivate, agent);
 	const effectivePrivate = startsPrivate(isPrivate, canPrivate, agent);
+	// omp takes the name at launch; a vendor agent names its own sessions, and Compare models starts several.
+	const canNameHere = canName && agent === null && !fan;
 	const agentName = (id: string | undefined): string =>
 		id === undefined ? "omp" : (agentList.find(entry => entry.id === id)?.name ?? id);
 
@@ -231,6 +235,7 @@ export function StartSessionSheet({
 		sandboxed: effectiveSandbox,
 		highStakes: effectiveStakes && !isProjectless(cwd),
 		private: effectivePrivate,
+		name: canNameHere ? sessionName : "",
 		worktree,
 		branch,
 		prompt,
@@ -338,15 +343,15 @@ export function StartSessionSheet({
 		const d = draft(current.cwd);
 		const target = newSessionTarget(d);
 		const first = d.prompt.trim();
-		const fromPrompt = promptTitle(first);
+		const titled = target.name ?? promptTitle(first);
 		const key = ++runKey.current;
 		const run: BackgroundRun = {
 			key,
 			computerId: computer.id,
-			title: fromPrompt ?? folderLabel(current.cwd),
+			title: titled ?? folderLabel(current.cwd),
 			detail: [
 				computers.length > 1 ? computer.name : null,
-				fromPrompt === null ? null : folderLabel(current.cwd),
+				titled === null ? null : folderLabel(current.cwd),
 				target.agent === undefined ? null : agentName(target.agent),
 				target.sandboxed ? "Sandboxed" : null,
 				target.highStakes ? "High stakes" : null,
@@ -361,6 +366,7 @@ export function StartSessionSheet({
 		const next = nextDraft(d);
 		setPrompt(next.prompt);
 		setBranch(next.branch);
+		setSessionName(next.name ?? "");
 		client.startSession(target.cwd, startOptions(target, { prompt: first || undefined })).then(
 			instanceId => {
 				saveLastComputer(computer.id);
@@ -370,8 +376,9 @@ export function StartSessionSheet({
 				if (closedRef.current) return;
 				setRuns(prev => prev.filter(r => r.key !== key));
 				setError(`Could not start ${run.title}: ${err instanceof Error ? err.message : String(err)}`);
-				// The typed prompt comes back unless something new was typed meanwhile.
+				// The typed prompt and name come back unless something new was typed meanwhile.
 				setPrompt(prev => (prev === "" ? first : prev));
+				setSessionName(prev => (prev === "" ? (target.name ?? "") : prev));
 			},
 		);
 	};
@@ -637,6 +644,19 @@ export function StartSessionSheet({
 							autoCorrect="off"
 							spellCheck={false}
 						/>
+					)}
+					{canNameHere && (
+						<label className="sh-start-prompt">
+							<span className="sh-field-label">Name (optional)</span>
+							<input
+								className="sh-input"
+								value={sessionName}
+								onChange={e => setSessionName(e.currentTarget.value)}
+								placeholder="Default: a title from the first prompt"
+								maxLength={120}
+								spellCheck={false}
+							/>
+						</label>
 					)}
 					<label className="sh-start-prompt">
 						<span className="sh-field-label">First prompt{fan ? "" : " (optional)"}</span>

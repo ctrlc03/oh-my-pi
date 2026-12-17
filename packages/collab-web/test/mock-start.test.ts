@@ -43,6 +43,16 @@ describe("mock start", () => {
 			onChange: () => {},
 		});
 
+	it("lists a new omp session under the name it was started with, and an unnamed one under its prompt", async () => {
+		const start = mock();
+		const named = await start.answer({ t: "start", reqId: 1, cwd: repo, name: " Login bug ", prompt: "fix login" });
+		if (named.t !== "started") throw new Error("not started");
+		expect(hosts.find(h => h.instanceId === named.instanceId)?.sessionName).toBe("Login bug");
+		const unnamed = await start.answer({ t: "start", reqId: 2, cwd: repo, prompt: "fix login" });
+		if (unnamed.t !== "started") throw new Error("not started");
+		expect(hosts.find(h => h.instanceId === unnamed.instanceId)?.sessionName).toBe("fix login");
+	});
+
 	it("starts a session without a project in a real scratch folder named after the prompt, and lists the folder", async () => {
 		const start = mock();
 		const reply = await start.answer({

@@ -8,7 +8,9 @@ import {
 	createKeyedLock,
 	findTmux,
 	launchInTmux,
+	MAX_START_NAME_CHARS,
 	MAX_START_PROMPT_CHARS,
+	parseStartName,
 	parseStartPrompt,
 } from "../scripts/companion-start";
 
@@ -120,6 +122,18 @@ describe("parseStartPrompt", () => {
 		expect(() => parseStartPrompt(3)).toThrow("invalid prompt");
 		expect(() => parseStartPrompt("a\0b")).toThrow("invalid prompt");
 		expect(() => parseStartPrompt("x".repeat(MAX_START_PROMPT_CHARS + 1))).toThrow("over");
+	});
+});
+
+describe("parseStartName", () => {
+	it("makes one trimmed line, treats blank as none, and refuses what cannot be a name", () => {
+		expect(parseStartName(undefined)).toBeUndefined();
+		expect(parseStartName("  \n\t ")).toBeUndefined();
+		expect(parseStartName("  Fix the\n login   bug \n")).toBe("Fix the login bug");
+		expect(() => parseStartName(3)).toThrow("invalid session name");
+		expect(() => parseStartName("a\0b")).toThrow("invalid session name");
+		expect(parseStartName("x".repeat(MAX_START_NAME_CHARS))).toHaveLength(MAX_START_NAME_CHARS);
+		expect(() => parseStartName("x".repeat(MAX_START_NAME_CHARS + 1))).toThrow("over");
 	});
 });
 

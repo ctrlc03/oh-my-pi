@@ -274,6 +274,7 @@ import {
 	launchFailure,
 	launchInTmux,
 	launchScreen,
+	parseStartName,
 	parseStartPrompt,
 	releaseLaunch,
 	type RestrictLaunch,
@@ -1464,6 +1465,7 @@ async function refresh(targetPeer?: number): Promise<void> {
 		...vm.hostsFields(),
 		...personal.hostsFields(extras.canStart),
 		...privateHostsFields(extras.canStart),
+		canName: extras.canStart,
 	};
 	const json = JSON.stringify(frame);
 	if (json !== lastHostsJson) for (const peer of peers) room.send(frame, peer, zipPeers.has(peer));
@@ -1551,6 +1553,8 @@ async function startSession(
 	highStakes?: string,
 	/** New omp sessions: `omp --private`, so no model call leaves this computer. Ignored for vendor agents and resumes. */
 	isPrivate?: boolean,
+	/** New omp sessions: `omp --session-name`, from {@link parseStartName}. Ignored for vendor agents and resumes. */
+	name?: string,
 ): Promise<string> {
 	// A hibernated session resumes the way it ran: a sandboxed one stays sandboxed, whatever this request says.
 	if (typeof resume === "string" && hibernation.record(resume)?.sandboxed === true) sandboxed = true;
@@ -1673,6 +1677,7 @@ async function startSession(
 				maxCostUsd: plan ? plan.maxCostUsd : maxCostUsd,
 				model: plan ? plan.model : model,
 				private: launchesPrivate({ private: isPrivate, foreign: Boolean(plan), resume }),
+				sessionName: plan || resume !== undefined ? undefined : name,
 				restrict,
 				keepEnded: true,
 				foreign: plan
@@ -1761,6 +1766,7 @@ async function startSession(
  */
 async function startFromRequest(frame: Extract<CompanionRequest, { t: "start" }>, deviceName: string): Promise<string> {
 	const prompt = parseStartPrompt(frame.prompt);
+	const name = parseStartName(frame.name);
 	const foreign: ForeignStart = { agent: frame.agent, model: frame.model, permission: frame.permission };
 	if (frame.scratch === undefined)
 		return await startSession(
@@ -1776,6 +1782,7 @@ async function startFromRequest(frame: Extract<CompanionRequest, { t: "start" }>
 			undefined,
 			frame.highStakes === true ? deviceName : undefined,
 			frame.private,
+			name,
 		);
 	if (
 		typeof frame.scratch !== "object" ||
@@ -1803,6 +1810,7 @@ async function startFromRequest(frame: Extract<CompanionRequest, { t: "start" }>
 			undefined,
 			undefined,
 			frame.private,
+			name,
 		);
 	} catch (err) {
 		await fs.rmdir(folder).catch(() => undefined);

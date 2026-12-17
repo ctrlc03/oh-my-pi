@@ -21,6 +21,7 @@
 - `/reload tree` also reloads every live subagent below the current session, and `/reload` works in a subagent's view.
 - The `/reload` completion shows whether context changes are held for the warm prompt cache.
 - `providers.antigravity-cli.conversationSweep: false` (config file only) keeps Antigravity CLI conversations that omp otherwise deletes after 14 idle days.
+- `--session-name <name>` names the session at launch, as `/rename` does, so the automatic title never replaces it. The collab companion passes it when a new session is named in the app's start sheet.
 
 ### Fixed
 - A turn the model's provider refuses (a classifier refusal such as `cyber` or `reasoning_extraction`) that no resample, retry or fallback answers now leaves a `provider-refusal-notice` message in the transcript: displayed, never sent to a model, with the provider's category and explanation. The refused turn itself is not a session message, so before, the app and a reloaded session showed the prompt and then nothing (`providerRefusalNotice` in `session/provider-refusal.ts`).

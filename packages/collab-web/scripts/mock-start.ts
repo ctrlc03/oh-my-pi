@@ -15,7 +15,7 @@ import type { CompanionHost, CompanionReply, CompanionRequest, RecentFolder } fr
 import { createScratchFolder } from "./companion-scratch";
 import { createWorktree } from "./companion-gitflow";
 import { launchesPrivate } from "./companion-private";
-import { parseStartPrompt } from "./companion-start";
+import { parseStartName, parseStartPrompt } from "./companion-start";
 import type { MockForeign } from "./mock-foreign";
 
 /**
@@ -63,6 +63,7 @@ export interface MockStart {
 		canScratch: true;
 		canBackgroundStart: true;
 		canBrowseFolders: true;
+		canName: true;
 		/** Absent (an older companion): the start sheet offers no Private option. */
 		canPrivate?: true;
 	};
@@ -102,6 +103,7 @@ export function createMockStart(options: {
 			canScratch: true,
 			canBackgroundStart: true,
 			canBrowseFolders: true,
+			canName: true,
 			...(options.canPrivate === false ? {} : { canPrivate: true as const }),
 		},
 		handles: request => request.t === "start" || request.t === "folders" || request.t === "browse-folders",
@@ -119,6 +121,7 @@ export function createMockStart(options: {
 			}
 			if (request.t !== "start") throw new Error(`the mock companion does not answer ${request.t}`);
 			const prompt = parseStartPrompt(request.prompt);
+			const startName = parseStartName(request.name);
 			const foreign = options.foreign.plan(request);
 			const open = foreign?.resumed && options.hosts.find(h => h.sessionId === foreign.resumed?.sessionId);
 			if (open) return { t: "started", reqId: request.reqId, instanceId: open.instanceId };
@@ -149,7 +152,10 @@ export function createMockStart(options: {
 			options.hosts.push({
 				instanceId,
 				sessionId: foreign?.resumed?.sessionId ?? instanceId,
-				sessionName: prompt?.split("\n")[0]?.slice(0, 60) || name,
+				// As omp: a new omp session takes the name it was started with; otherwise the first prompt names it.
+				sessionName:
+					(foreign || request.resume !== undefined ? undefined : startName) ??
+					(prompt?.split("\n")[0]?.slice(0, 60) || name),
 				cwd,
 				model: foreign ? (foreign.model ?? null) : isPrivate ? MOCK_PRIVATE_MODEL : "anthropic/claude-sonnet-5-5",
 				startedAt: Date.now(),

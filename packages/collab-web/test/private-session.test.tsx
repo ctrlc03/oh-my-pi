@@ -27,7 +27,7 @@ import {
 import type { ComputerHandle } from "../src/lib/computers";
 import { applyOrg, emptyOrg } from "../src/lib/session-org";
 import type { SessionOrgControl, SessionOrgs } from "../src/lib/use-session-org";
-import { newSessionTarget, type StartDraft, startOptions, startsPrivate } from "../src/lib/start-session";
+import { newSessionTarget, nextDraft, type StartDraft, startOptions, startsPrivate } from "../src/lib/start-session";
 
 const NOW = 1_800_000_000_000;
 
@@ -72,6 +72,27 @@ describe("the start draft asks for a private session", () => {
 
 	it("is never sent for a resume", () => {
 		expect(startOptions({ cwd: "/p", resume: "abc", sandboxed: false })).not.toHaveProperty("private", true);
+	});
+});
+
+describe("the start draft names the session", () => {
+	it("sends a trimmed name for omp only, and names a folder without a project after it", () => {
+		expect(startOptions(newSessionTarget({ ...draft, name: "  Login bug " })).name).toBe("Login bug");
+		expect(startOptions(newSessionTarget({ ...draft, name: "   " })).name).toBeUndefined();
+		expect(startOptions(newSessionTarget(draft)).name).toBeUndefined();
+		expect(startOptions(newSessionTarget({ ...draft, agent: "claude", name: "Login bug" })).name).toBeUndefined();
+		expect(startOptions(newSessionTarget({ ...draft, cwd: "", name: "Login bug" }))).toMatchObject({
+			name: "Login bug",
+			scratch: { hint: "Login bug" },
+		});
+		// A vendor agent's folder still takes the prompt: its draft carries no name.
+		expect(newSessionTarget({ ...draft, cwd: "", agent: "claude", name: "Login bug" }).scratch).toEqual({
+			hint: "do it",
+		});
+	});
+
+	it("leaves the name behind for the next draft, which names its own session", () => {
+		expect(nextDraft({ ...draft, name: "Login bug" }).name).toBe("");
 	});
 });
 

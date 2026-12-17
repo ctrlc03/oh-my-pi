@@ -10,6 +10,7 @@ import type { LockDeps } from "./companion-lock";
 import { type CompanionCommand, companionEnv } from "./companion-resolve";
 import type { ChildHandle, ServiceStart } from "./companion-supervisor";
 import { parseLocalLink } from "./pairing";
+import { parseOmpBuild } from "./version-text";
 import type { RunResult } from "./updater";
 
 const PROBE_TIMEOUT_MS = 2_000;
@@ -53,6 +54,15 @@ export function hasCompanion(file: string, env: Record<string, string>): Promise
 	const { promise, resolve } = Promise.withResolvers<boolean>();
 	execFile(file, ["companion", "--help"], { env, timeout: HELP_TIMEOUT_MS }, (error, stdout) => {
 		resolve(error === null && /companion/i.test(stdout));
+	});
+	return promise;
+}
+
+/** The `Build:` label `<file> companion --help` prints, or null when it does not answer or prints none (an older build). */
+export function readOmpBuild(file: string, env: Record<string, string>): Promise<string | null> {
+	const { promise, resolve } = Promise.withResolvers<string | null>();
+	execFile(file, ["companion", "--help"], { env, timeout: HELP_TIMEOUT_MS }, (error, stdout) => {
+		resolve(error === null ? parseOmpBuild(stdout) : null);
 	});
 	return promise;
 }

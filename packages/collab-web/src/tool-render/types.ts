@@ -34,6 +34,12 @@ export interface ToolResultLike {
 	isError?: boolean;
 }
 
+/** An agent of the session as chips in a reply show it (`agent://<id>`): its name and where it stands. */
+export interface AgentState {
+	name: string;
+	status: "running" | "idle" | "parked" | "aborted";
+}
+
 /**
  * Capabilities the embedding host exposes to renderers. Functions are live
  * objects (passed via property assignment or the payload store) — they cannot
@@ -44,6 +50,8 @@ export interface ToolRenderHost {
 	hasAgent?(id: string): boolean;
 	/** Open the sub-session/transcript view for an agent id. */
 	openAgent?(id: string): void;
+	/** The agent `id`'s name and status as the session knows it now; undefined for an id the session has no agent for. */
+	agentState?(id: string): AgentState | undefined;
 	/** Open a read-only viewer for a project file, at `line` when given; absent where the host cannot read files. */
 	openFile?(path: string, line?: number): void;
 	/**
@@ -51,6 +59,11 @@ export interface ToolRenderHost {
 	 * not an image or cannot be read; absent where the host cannot read files.
 	 */
 	readImage?(path: string): Promise<string | null>;
+	/**
+	 * The text of an HTML file of the session's folder (a path as a reply wrote it) for a sandboxed preview, or null when
+	 * it is not an HTML file, is too large or cannot be read; absent where the host cannot read files.
+	 */
+	readPage?(path: string): Promise<string | null>;
 	/** Open the project code map centred on a file; absent where the host has no code map. */
 	showInCodemap?(path: string): void;
 }

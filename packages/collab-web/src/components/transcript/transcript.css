@@ -2121,6 +2121,82 @@
 	content: "↗ ";
 }
 
+/* A web page embed: a live preview under the link that opens it in a tab. The page runs in a sandbox with no origin of
+ * its own (rich-blocks.ts `FRAME_SANDBOX`), so the frame only ever shows it. */
+.tr-md .tr-frame {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: calc(12px * var(--reading-gap)) 0;
+}
+.tr-md .tr-frame iframe,
+.tr-md .tr-page-frame {
+	display: block;
+	width: 100%;
+	max-width: 100%;
+	max-height: 85vh;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	/* A page that sets no background draws on white, as it would in a tab. */
+	background: #fff;
+	color-scheme: light;
+}
+.tr-md .tr-embed .tr-page-frame {
+	margin-top: 6px;
+}
+
+/* `agent://<id>` / `proc://<id>` in a reply: a chip whose dot is the agent's status, set by the page (live-chips.ts). */
+.tr-md .tr-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0 8px 0 6px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--bg-raised);
+	color: var(--fg);
+	font: 500 0.86em / 1.65 var(--font-mono);
+	vertical-align: baseline;
+	cursor: pointer;
+}
+.tr-md .tr-chip:hover:not(:disabled) {
+	border-color: var(--border-strong);
+	background: color-mix(in srgb, var(--fg) 6%, var(--bg-raised));
+}
+.tr-md .tr-chip:disabled {
+	cursor: default;
+}
+.tr-md .tr-chip-dot {
+	width: 7px;
+	height: 7px;
+	flex: none;
+	border-radius: 50%;
+	background: var(--fg-muted);
+	opacity: 0.55;
+}
+.tr-md .tr-chip[data-state="running"] .tr-chip-dot {
+	background: var(--accent);
+	opacity: 1;
+	animation: pulse 1.2s ease-in-out infinite;
+}
+.tr-md .tr-chip[data-state="idle"] .tr-chip-dot {
+	background: var(--ok);
+	opacity: 1;
+}
+.tr-md .tr-chip[data-state="parked"] .tr-chip-dot {
+	background: var(--fg-muted);
+	opacity: 1;
+}
+.tr-md .tr-chip[data-state="aborted"] .tr-chip-dot {
+	background: var(--err);
+	opacity: 1;
+}
+
+/* The chart under a table of numbers: the terminal's own drawing, in the transcript's palette (`.tr-svg-figure`). */
+.tr-md .tr-chart {
+	margin: calc(12px * var(--reading-gap)) 0;
+}
+
 /* An `svg` fence drawn: the code stays as the fallback until the drawing replaces it. The theme names the prompt
  * gives drawings resolve here; `contain` keeps a drawing's own styles from reaching outside its box. */
 .tr-md .tr-svg[data-mounted] {

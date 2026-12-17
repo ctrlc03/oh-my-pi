@@ -4,6 +4,8 @@
 
 ### Added
 
+- Added the app's version and the omp it runs to the menu-bar and application menus and the About panel (the release tag, and the `Build:` line of `omp companion --help`), and an *Update to <tag>…* item on Linux and on a Mac that cannot replace itself, which shows the installer's command and the release page (the same release check as the macOS self-updater; `src/main/version-text.ts`, `fetchNewerTag` in `src/main/updater.ts`).
+- Added the macOS local network usage description, so the prompt macOS shows when the app opens a session over the home network (a computer with "Home network connections" on) says why.
 - Added the omp collab desktop app for macOS: an Electron window around the collab web app that runs this computer's companion, attaches to one that already runs, and restarts it when it crashes.
 - Added a menu-bar icon with the number of sessions waiting for you, native notifications when a session needs input or finishes a turn, a global shortcut, a native save dialog, and an *Open at Login* option.
 - Added *Run the Companion Inside This App…* to move off the launchd/systemd service without doing it automatically.

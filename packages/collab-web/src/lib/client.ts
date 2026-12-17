@@ -425,12 +425,23 @@ export class GuestClient {
 	#savedCount = 0;
 	#persistTimer: Timer | null = null;
 
-	/** @throws Error when the link does not parse. */
-	constructor(link: string, displayName: string, store: ReplicaStore | null = replicaStore()) {
+	/**
+	 * `prefetch` makes a background client that only warms the device transcript store (see
+	 * `use-prefetch-sessions.ts`): it joins without the link's write token, so the host treats it as a
+	 * view-only guest, and it never loads the room's offline prompt queue, so nothing it receives
+	 * can send a prompt or flush queued ones.
+	 * @throws Error when the link does not parse.
+	 */
+	constructor(
+		link: string,
+		displayName: string,
+		store: ReplicaStore | null = replicaStore(),
+		options: { prefetch?: boolean } = {},
+	) {
 		const parsed = parseCollabLink(link);
 		if ("error" in parsed) throw new Error(parsed.error);
 		this.#name = displayName;
-		this.#writeToken = parsed.writeToken ? encodeBase64Url(parsed.writeToken) : undefined;
+		this.#writeToken = parsed.writeToken && !options.prefetch ? encodeBase64Url(parsed.writeToken) : undefined;
 		this.#roomId = parsed.roomId;
 		this.#store = store;
 		// A view link never queues: the host would drop every prompt.
@@ -438,6 +449,7 @@ export class GuestClient {
 		this.#socket = new CollabSocket({
 			wsUrl: parsed.wsUrl,
 			localWsUrl: parsed.localWsUrl,
+			lanWsUrls: parsed.lanWsUrls,
 			role: "guest",
 			key: importRoomKey(parsed.key),
 		});

@@ -1,10 +1,12 @@
 import type { MouseEvent, PointerEvent, ReactNode, RefObject, SyntheticEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { Copy, FileText, MessageSquareQuote } from "lucide-react";
 import {
 	type Block,
 	type BlockSelection,
 	blockCommand,
+	blockHasText,
 	blockOutput,
 	blocksMarkdown,
 	blocksQuote,
@@ -18,6 +20,7 @@ import {
 	type ToolBlock,
 	toggleBlock,
 } from "../../lib/blocks";
+import { blocksFollowUp, blocksMentionedFiles, mentionedFileLabel } from "../../lib/block-actions";
 import type { ActiveTool } from "../../lib/client";
 import { messageText } from "../../lib/format";
 import { blocksMemberIds, exchangeBlocks, memberIds } from "../../lib/hidden-messages";
@@ -31,6 +34,7 @@ import {
 	swipeProgress,
 	type Tap,
 } from "../../lib/gestures";
+import { type PaletteEntry, usePaletteEntries } from "../../lib/palette";
 import { copyText, shareText } from "../../lib/share";
 import { IS_MAC, shortcutFires } from "../../lib/shortcuts";
 import { focusedPane } from "../../lib/use-split";
@@ -173,6 +177,8 @@ export interface UseBlocksArgs {
 	onSendToAgent?: (text: string) => void;
 	onEdit?: (entryId: string) => void;
 	onChanges?: (entryId: string) => void;
+	/** Open a file of the session's folder (at a line) in the viewer; absent where the host cannot read files. */
+	openFile?: (path: string, line?: number) => void;
 	hide?: HideArgs;
 }
 
@@ -208,6 +214,7 @@ export function useBlocks({
 	onSendToAgent,
 	onEdit,
 	onChanges,
+	openFile,
 	hide,
 }: UseBlocksArgs): UseBlocks {
 	const [selection, setSelection] = useState<BlockSelection>(NO_SELECTION);
@@ -315,6 +322,62 @@ export function useBlocks({
 		const { blocks: order, selection: current, active: running } = latest.current;
 		return selectedBlocks(current, order).map(block => liveBlock(block, running));
 	}, []);
+
+	/** Quote the selection into the message box for a question and leave selecting. */
+	const askAbout = useCallback((): void => {
+		const quote = blocksFollowUp(chosen());
+		if (quote === "") return;
+		latest.current.onSendToAgent?.(quote);
+		clear();
+	}, [chosen, clear]);
+
+	// The command palette offers actions on the selection for as long as there is one.
+	const chosenBlocks = useMemo(() => selectedBlocks(selection, blocks), [selection, blocks]);
+	const canAsk = onSendToAgent !== undefined && chosenBlocks.some(blockHasText);
+	const paletteEntries = useMemo<PaletteEntry[]>(() => {
+		if (compact || chosenBlocks.length === 0) return [];
+		const entries: PaletteEntry[] = [
+			{
+				id: "blocks:copy-markdown",
+				title:
+					chosenBlocks.length === 1
+						? "Copy the selected block as Markdown"
+						: "Copy the selected blocks as Markdown",
+				section: "Selection",
+				keywords: ["copy", "block", "selected", "markdown", "clipboard"],
+				icon: Copy,
+				run: () =>
+					void copyText(blocksMarkdown(chosen())).then(ok => ok && markCopied([...latest.current.selection.ids])),
+			},
+		];
+		if (canAsk) {
+			entries.push({
+				id: "blocks:ask-follow-up",
+				title: "Ask a follow-up about the selection",
+				section: "Selection",
+				keywords: ["quote", "reply", "question", "message", "selected", "block", "ask"],
+				icon: MessageSquareQuote,
+				run: askAbout,
+			});
+		}
+		if (openFile !== undefined) {
+			const files = blocksMentionedFiles(chosenBlocks);
+			for (const file of files) {
+				entries.push({
+					id: `blocks:open-file:${file.path}`,
+					title: `Open ${mentionedFileLabel(file)}`,
+					section: "Selection",
+					keywords: ["mentioned", "file", "selected", "block", "open"],
+					icon: FileText,
+					// A long list would bury the rest of the empty palette.
+					...(files.length > 3 ? { searchOnly: true as const } : {}),
+					run: () => openFile(file.path, file.line),
+				});
+			}
+		}
+		return entries;
+	}, [compact, chosenBlocks, canAsk, askAbout, openFile, chosen, markCopied]);
+	usePaletteEntries(paletteEntries);
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent): void => {
@@ -598,6 +661,7 @@ export function useBlocks({
 									}
 						}
 						onCopy={() => copyText(blocksMarkdown(chosen()))}
+						onAsk={canAsk ? askAbout : undefined}
 						onSend={() => {
 							onSendToAgent?.(blocksQuote(chosen()));
 							clear();

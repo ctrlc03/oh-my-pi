@@ -1,4 +1,4 @@
-import { Check, Copy, Eye, EyeOff, Send, X } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, MessageSquareQuote, Send, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useFlash } from "./Block";
 
@@ -8,6 +8,7 @@ export function SelectionBar({
 	canSend,
 	hide,
 	onCopy,
+	onAsk,
 	onSend,
 	onCancel,
 }: {
@@ -19,6 +20,8 @@ export function SelectionBar({
 	 */
 	hide?: { hideCount: number; unhideCount: number; onHide(): void; onUnhide(): void };
 	onCopy(): Promise<boolean>;
+	/** Quote the picked blocks into the message box under an empty line for a question; absent when there is nothing to quote or no message box. */
+	onAsk?(): void;
 	onSend(): void;
 	onCancel(): void;
 }): ReactNode {
@@ -37,6 +40,12 @@ export function SelectionBar({
 				{done === "copy" ? <Check size={15} /> : <Copy size={15} />}
 				{done === "copy" ? "Copied" : "Copy"}
 			</button>
+			{onAsk !== undefined && (
+				<button type="button" className="tr-selbar-btn" disabled={count === 0} onClick={onAsk}>
+					<MessageSquareQuote size={15} />
+					Ask
+				</button>
+			)}
 			{canSend && (
 				<button type="button" className="tr-selbar-btn" disabled={count === 0} onClick={onSend}>
 					<Send size={15} />

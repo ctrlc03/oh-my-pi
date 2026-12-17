@@ -11,11 +11,14 @@ import { RelayRetry } from "@oh-my-pi/pi-wire/relay-retry";
 import { open, seal } from "./codec";
 import { packEnvelope, unpackEnvelope } from "./link";
 import {
+	LAN_CONNECT_TIMEOUT_MS,
 	LOCAL_CONNECT_TIMEOUT_MS,
 	type LocalFailure,
 	localRelayHealth,
-	localRelayToTry,
+	pageAllowsLan,
 	pageRelay,
+	type RelayRoute,
+	relayToTry,
 	servedRoomUrl,
 } from "./relay-route";
 
@@ -77,6 +80,13 @@ export interface CollabSocketOptions {
 	 * (see `relay-route.ts`). A guest page that the companion serves from that relay tries it for every room, link or not.
 	 */
 	localWsUrl?: string;
+	/**
+	 * ws://<private address>:<port>/r/<roomId>: the same room on relays on the host's home network (`lan=` in the link).
+	 * Tried after the loopback relay and before `wsUrl`, only where the page may open `ws://` (see `relay-route.ts`).
+	 */
+	lanWsUrls?: readonly string[];
+	/** Whether `lanWsUrls` may be tried; defaults to the page's own answer ({@link pageAllowsLan}). For tests. */
+	lanAllowed?: boolean;
 	role: "host" | "guest";
 	/** Room key; a pending import promise is awaited inside the seal/open chains. */
 	key: CryptoKey | PromiseLike<CryptoKey>;
@@ -99,6 +109,7 @@ export class CollabSocket<Out extends object = GuestFrame, In = HostFrame> {
 	readonly #opts: CollabSocketOptions;
 	/** The loopback room to try first: the link's, else the relay this page was served from (guests only). */
 	readonly #localWsUrl: string | undefined;
+	readonly #lanWsUrls: readonly string[] | undefined;
 	#ws: WebSocket | null = null;
 	readonly #retry = new RelayRetry();
 	#attempt = 0;
@@ -120,7 +131,9 @@ export class CollabSocket<Out extends object = GuestFrame, In = HostFrame> {
 	/** When the page last went to the background; null while foregrounded. */
 	#hiddenAt: number | null = null;
 	/** Which relay the current connection attempt targets. */
-	#route: "local" | "public" = "public";
+	#route: RelayRoute = "public";
+	/** The relay URL the current attempt targets: what is marked down when the attempt fails. */
+	#attemptUrl = "";
 	/** The current connection delivered a decrypted frame: its relay holds the room and works. */
 	#established = false;
 	#localTimer: Timer | undefined;
@@ -131,6 +144,7 @@ export class CollabSocket<Out extends object = GuestFrame, In = HostFrame> {
 	constructor(opts: CollabSocketOptions) {
 		this.#opts = opts;
 		this.#localWsUrl = opts.localWsUrl ?? (opts.role === "guest" ? servedRoomUrl(opts.wsUrl) : undefined);
+		this.#lanWsUrls = opts.role === "guest" ? opts.lanWsUrls : undefined;
 	}
 
 	get isOpen(): boolean {
@@ -195,8 +209,8 @@ export class CollabSocket<Out extends object = GuestFrame, In = HostFrame> {
 	reconnect(reason: string): void {
 		if (this.#closed) return;
 		this.#stopHeartbeat();
-		// A local connection that never delivered anything was no good; do not pick it again at once.
-		if (this.#route === "local" && !this.#established) this.#markLocalDown("relay");
+		// A local or home network connection that never delivered anything was no good; do not pick it again at once.
+		if (this.#route !== "public" && !this.#established) this.#markAttemptDown("relay");
 		const ws = this.#ws;
 		this.#ws = null;
 		if (ws) {
@@ -259,23 +273,32 @@ export class CollabSocket<Out extends object = GuestFrame, In = HostFrame> {
 	#openSocket(): void {
 		// A page served by the loopback relay is on the host's machine whatever its pointer.
 		const touch = suspendsHiddenPages() && pageRelay() === null;
-		const local = localRelayToTry(this.#localWsUrl, touch, localRelayHealth, Date.now());
-		this.#connect(local === null ? this.#opts.wsUrl : local, local === null ? "public" : "local");
+		const { url, route } = relayToTry({
+			localWsUrl: this.#localWsUrl,
+			lanWsUrls: this.#lanWsUrls,
+			publicWsUrl: this.#opts.wsUrl,
+			touch,
+			lanAllowed: this.#opts.lanAllowed ?? pageAllowsLan(),
+			health: localRelayHealth,
+			now: Date.now(),
+		});
+		this.#connect(url, route);
 	}
 
-	#markLocalDown(failure: LocalFailure): void {
-		if (this.#localWsUrl !== undefined) localRelayHealth.markDown(this.#localWsUrl, failure, Date.now());
+	#markAttemptDown(failure: LocalFailure): void {
+		if (this.#route !== "public") localRelayHealth.markDown(this.#attemptUrl, failure, Date.now());
 	}
 
-	/** The local attempt is over: remember it and take the public relay, with no backoff. */
-	#fallBackToPublic(failure: LocalFailure): void {
+	/** The local or home network attempt is over: remember it and take the next relay down the list, with no backoff. */
+	#fallBack(failure: LocalFailure): void {
 		this.#clearLocalTimer();
-		this.#markLocalDown(failure);
+		this.#markAttemptDown(failure);
 		this.#openSocket();
 	}
 
-	#connect(wsUrl: string, route: "local" | "public"): void {
+	#connect(wsUrl: string, route: RelayRoute): void {
 		this.#route = route;
+		this.#attemptUrl = wsUrl;
 		this.#established = false;
 		let ws: WebSocket;
 		try {
@@ -285,23 +308,26 @@ export class CollabSocket<Out extends object = GuestFrame, In = HostFrame> {
 		} catch (err) {
 			// The browser refused outright (Safari: ws:// from an https page).
 			if (route === "public") throw err;
-			this.#fallBackToPublic("relay");
+			this.#fallBack("relay");
 			return;
 		}
 		ws.binaryType = "arraybuffer";
 		this.#ws = ws;
-		if (route === "local") {
-			this.#localTimer = setTimeout(() => {
-				this.#localTimer = undefined;
-				if (this.#ws !== ws) return;
-				this.#ws = null;
-				try {
-					ws.close();
-				} catch {
-					// already closing/closed
-				}
-				this.#fallBackToPublic("relay");
-			}, LOCAL_CONNECT_TIMEOUT_MS);
+		if (route !== "public") {
+			this.#localTimer = setTimeout(
+				() => {
+					this.#localTimer = undefined;
+					if (this.#ws !== ws) return;
+					this.#ws = null;
+					try {
+						ws.close();
+					} catch {
+						// already closing/closed
+					}
+					this.#fallBack("relay");
+				},
+				route === "lan" ? LAN_CONNECT_TIMEOUT_MS : LOCAL_CONNECT_TIMEOUT_MS,
+			);
 		}
 		ws.onopen = () => {
 			if (this.#ws !== ws) return;
@@ -331,12 +357,12 @@ export class CollabSocket<Out extends object = GuestFrame, In = HostFrame> {
 			this.#stopHeartbeat();
 			this.#ws = null;
 			// 4001 is the host leaving, which the public relay will report too: the normal path.
-			if (route === "local" && event.code !== 4001) {
+			if (route !== "public" && event.code !== 4001) {
 				if (!this.#established) {
-					this.#fallBackToPublic(event.code === 4004 || event.code === 4029 ? "room" : "relay");
+					this.#fallBack(event.code === 4004 || event.code === 4029 ? "room" : "relay");
 					return;
 				}
-				if (event.code < 4000) this.#markLocalDown("relay");
+				if (event.code < 4000) this.#markAttemptDown("relay");
 			}
 			this.#handleClose(event.code, event.reason);
 		};

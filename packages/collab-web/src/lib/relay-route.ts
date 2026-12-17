@@ -12,6 +12,13 @@
  * Browser limits (mixed content: an https page opening `ws://127.0.0.1`) surface as a failed
  * attempt and take the same path: Chromium and Firefox allow loopback, Safari refuses it.
  *
+ * A link may also name relays on the host's home network (`lan=192.168.1.20:7468`, see `link.ts`): the computer's opt-in
+ * home network listener, which serves room websockets and nothing else. They are tried after the loopback relay and before
+ * the public one, on any device, but only from a page that may open `ws://` at all ({@link lanAllowedOn}: an `http` page,
+ * which the desktop app and the companion's own page are; an `https` page such as GitHub Pages is blocked by the browser as
+ * mixed content, so is never tried). A device that is not on that network pays one short attempt
+ * ({@link LAN_CONNECT_TIMEOUT_MS}) per address, then the same cooldown as a failed loopback relay.
+ *
  * A page the companion itself serves (`http://127.0.0.1:<port>`, see `scripts/local-app.ts`) knows more: it came
  * from that computer's loopback relay, so every room is tried there first, whether or not its link names a local
  * relay, and being a touch device does not matter. It is `http`, so Safari opens the same loopback sockets too; a
@@ -20,6 +27,11 @@
 
 /** A local attempt that has not opened by then yields to the public relay. */
 export const LOCAL_CONNECT_TIMEOUT_MS = 1_200;
+/**
+ * A home network attempt that has not opened by then yields to the next relay. Longer than a loopback attempt: a Wi-Fi
+ * radio that was asleep takes a moment to answer, a computer on another network never does.
+ */
+export const LAN_CONNECT_TIMEOUT_MS = 1_500;
 /** How long a failed local relay (or room) is not tried again. */
 export const LOCAL_RELAY_COOLDOWN_MS = 60_000;
 
@@ -62,6 +74,52 @@ export function localRelayToTry(
 ): string | null {
 	if (localWsUrl === undefined || touch || health.isDown(localWsUrl, now)) return null;
 	return localWsUrl;
+}
+
+/** Whether a page may open a plain `ws://` home network relay: not from `https` (mixed content), whatever the browser. */
+export function lanAllowedOn(page: { protocol: string } | null): boolean {
+	return page !== null && page.protocol === "http:";
+}
+
+/** {@link lanAllowedOn} of this page; false outside a browser. */
+export function pageAllowsLan(): boolean {
+	return lanAllowedOn(typeof location === "undefined" ? null : location);
+}
+
+/** The first home network relay that is not on cooldown, or null (none named, none usable from this page, all down). */
+export function lanRelayToTry(
+	lanWsUrls: readonly string[] | undefined,
+	allowed: boolean,
+	health: LocalRelayHealth,
+	now: number,
+): string | null {
+	if (!allowed || lanWsUrls === undefined) return null;
+	return lanWsUrls.find(url => !health.isDown(url, now)) ?? null;
+}
+
+/** Which relay an attempt targets: this computer's loopback one, the home network's, or the public one. */
+export type RelayRoute = "local" | "lan" | "public";
+
+/**
+ * The relay to connect to now: loopback first, then the home network, then `publicWsUrl`. A relay that failed is on
+ * cooldown (see {@link LocalRelayHealth}), so each failure moves the next attempt one step down this list.
+ */
+export function relayToTry(options: {
+	localWsUrl: string | undefined;
+	lanWsUrls: readonly string[] | undefined;
+	publicWsUrl: string;
+	/** A device that cannot be the host's machine (see {@link localRelayToTry}). */
+	touch: boolean;
+	/** The page may open `ws://` home network relays (see {@link lanAllowedOn}). */
+	lanAllowed: boolean;
+	health: LocalRelayHealth;
+	now: number;
+}): { url: string; route: RelayRoute } {
+	const local = localRelayToTry(options.localWsUrl, options.touch, options.health, options.now);
+	if (local !== null) return { url: local, route: "local" };
+	const lan = lanRelayToTry(options.lanWsUrls, options.lanAllowed, options.health, options.now);
+	if (lan !== null) return { url: lan, route: "lan" };
+	return { url: options.publicWsUrl, route: "public" };
 }
 
 /**

@@ -118,6 +118,24 @@ export function selectUpdate(
 	return best?.offer;
 }
 
+/**
+ * The newest published release of the fork that is newer than `current`, whatever it carries: for a platform that does
+ * not update itself, which is only told that there is something newer to install with the installer. Undefined when
+ * the build is current or ahead.
+ */
+export function selectNewerTag(releases: unknown, current: string | null): string | undefined {
+	if (!Array.isArray(releases)) return undefined;
+	let best: ForkTag | undefined;
+	for (const release of releases) {
+		if (!isRecord(release) || release.draft !== false || release.prerelease !== false) continue;
+		if (typeof release.tag_name !== "string") continue;
+		const tag = parseTag(release.tag_name);
+		if (tag === null || !isNewer(tag.tag, current)) continue;
+		if (best === undefined || compareTags(tag, best) > 0) best = tag;
+	}
+	return best?.tag;
+}
+
 /** The `<sha256>  <name>` lines of a checksums file, by name; a line that is not one is skipped. */
 export function parseChecksums(text: string): Map<string, string> {
 	const out = new Map<string, string>();

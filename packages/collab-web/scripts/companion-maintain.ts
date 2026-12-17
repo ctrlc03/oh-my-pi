@@ -6,7 +6,7 @@
 import { managedBy, restartService, startedByHandHint } from "./companion-service";
 
 /** `omp update` downloads and installs a release. */
-const UPDATE_TIMEOUT_MS = 300_000;
+export const UPDATE_TIMEOUT_MS = 300_000;
 const VERSION_TIMEOUT_MS = 10_000;
 /** The restart reply must reach the relay before the service manager kills this process. */
 const RESTART_DELAY_MS = 500;
@@ -16,7 +16,7 @@ const OUTPUT_MAX_CHARS = 4_000;
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
 /** Run omp and collect stdout then stderr, colour-free; `code` is null when the timeout killed it. */
-async function runOmp(
+export async function runOmp(
 	ompBin: string,
 	args: string[],
 	timeoutMs: number,

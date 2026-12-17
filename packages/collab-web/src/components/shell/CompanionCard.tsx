@@ -35,6 +35,8 @@ import { withoutPersonal } from "../../lib/personal";
 import { extractLink } from "../../lib/rooms";
 import { AgentChip } from "./AgentChip";
 import { DiskNote } from "./DiskNote";
+import { HealthNote } from "./HealthNote";
+import { UpdateNote } from "./UpdateNote";
 import { AgentsEntry } from "./AgentsSheet";
 import { FanoutChip, FanoutGroups } from "./FanoutSheet";
 import { InboxEntry } from "./InboxSheet";
@@ -186,6 +188,10 @@ export function CompanionCard({
 			</div>
 			{live && <PowerNote power={snap.power} />}
 			{live && <DiskNote disk={snap.disk} />}
+			{live && <HealthNote items={snap.health} />}
+			{live && client && (
+				<UpdateNote client={client} release={snap.release} computerName={showName ? computer.name : undefined} />
+			)}
 			{client &&
 				(snap.phase === "unpaired" ? (
 					<div className="sh-companion-offline">

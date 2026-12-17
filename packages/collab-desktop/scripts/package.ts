@@ -107,6 +107,8 @@ const macConfig: Configuration = {
 			OmpBuildTag: tag,
 			NSMicrophoneUsageDescription: "omp collab uses the microphone when you dictate a prompt.",
 			NSCameraUsageDescription: "omp collab uses the camera when you scan a pairing code.",
+			NSLocalNetworkUsageDescription:
+				"omp collab opens your other computers' sessions directly over your home network.",
 		},
 	},
 };

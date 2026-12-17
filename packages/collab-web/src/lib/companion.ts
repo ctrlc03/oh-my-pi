@@ -919,6 +919,14 @@ export interface PrAlertSettings {
 	reviews: boolean;
 }
 
+/** The companion's home network connections (see `scripts/companion-home-network.ts`). */
+export interface HomeNetworkState {
+	/** The companion listens on this computer's private addresses for guests on the same network. */
+	enabled: boolean;
+	/** `ws://<address>:<port>` of each address it listens on now; empty while off, or while the computer is on no network. */
+	endpoints: string[];
+}
+
 /** What a code map view centres on. Paths are repository-relative; `""` is the repository root. */
 export type CodemapFocus =
 	| { kind: "dir"; path: string }
@@ -1058,6 +1066,36 @@ export interface CompanionDiag {
 
 export type MaintainAction = "restart-companion" | "update-omp";
 
+/** One thing wrong with the computer that the companion noticed itself; shown on the computer's card. */
+export interface CompanionHealthItem {
+	/** Stable name of the check, so the app can key and dismiss it. */
+	id: string;
+	/** `error`: something the app promises does not work; `warning`: it works, but not as it should. */
+	level: "warning" | "error";
+	/** What is wrong, in plain English. */
+	message: string;
+	/** What to do about it, when there is something to do. */
+	fix?: string;
+}
+
+/** The omp build the companion runs and the newest release of its repository, for the one-tap update. */
+export interface CompanionRelease {
+	/** The release tag this companion was built from; null for a build with none (a checkout, a local compile). */
+	current: string | null;
+	/** The newest published release tag; null until the companion has looked, or when it cannot. */
+	latest: string | null;
+	/** `latest` is newer than `current`. */
+	updateAvailable: boolean;
+	/** This companion can install the update itself (`self-update`); false for a checkout or an upstream build. */
+	canUpdate: boolean;
+	/** Why `canUpdate` is false. */
+	reason?: string;
+	/** An update is being installed right now, started from any device. */
+	updating?: boolean;
+	/** Why the last update failed; cleared when the next one starts. */
+	error?: string;
+}
+
 /** `PushSubscription.toJSON()` as the browser hands it out. */
 export interface PushSubscriptionJson {
 	endpoint: string;
@@ -1135,6 +1173,8 @@ export type CompanionRequest =
 	| { t: "ping"; reqId: number }
 	/** `restart-companion` (launchd-managed only) or `update-omp` (refused while a session works). */
 	| { t: "maintain"; reqId: number; action: MaintainAction }
+	/** Install the newest release of this companion's omp (`omp update`) and restart the companion on it. Only for a paired device; see `CompanionRelease`. */
+	| { t: "self-update"; reqId: number }
 	| { t: "git"; reqId: number; instanceId: string }
 	/** Unified diff of one path against HEAD; an untracked file diffs as wholly added. */
 	| { t: "git-diff"; reqId: number; instanceId: string; path: string }
@@ -1230,6 +1270,8 @@ export type CompanionRequest =
 	| { t: "spend-limits"; reqId: number; limits?: SpendLimits }
 	/** Read (no `settings`) or replace the GitHub alert settings. */
 	| { t: "pr-alerts"; reqId: number; settings?: PrAlertSettings }
+	/** Read (no `enabled`) or switch the home network connections; answered with `home-network` (needs `canHomeNetwork`). */
+	| { t: "home-network"; reqId: number; enabled?: boolean }
 	/** Past and live sessions across projects, newest activity first; `q` filters by title or folder. */
 	| { t: "sessions"; reqId: number; limit?: number; q?: string }
 	/** Prompts and replies of every session containing all words of `query` (at least 2 characters), newest first; answered with `session-search` (needs `canSearch`). */
@@ -1399,6 +1441,8 @@ export type CompanionReply =
 			canPrivate?: boolean;
 			/** The companion names new omp sessions it starts (`name` on `start`). Follows `canStart`. */
 			canName?: boolean;
+			/** The companion can listen on the home network (`home-network` request). Needs its local relay. */
+			canHomeNetwork?: boolean;
 			/** The companion can write, argue and store sparring sessions (`spar-*` requests). */
 			canSpar?: boolean;
 			/** The companion can run, review and store design bake-offs (`bakeoff-*` requests). */
@@ -1485,6 +1529,10 @@ export type CompanionReply =
 			hibernated?: HibernatedRow[];
 			/** A watched volume is below the limit now; absent while all have room and from companions that predate the guard. */
 			disk?: DiskHealth;
+			/** What the companion found wrong with this computer; absent while it found nothing and from companions that predate the checks. */
+			health?: CompanionHealthItem[];
+			/** The build the companion runs and the newest release; absent from companions that predate `self-update`. */
+			release?: CompanionRelease;
 			/** `omp vm` works on this computer: the `vm-*` requests are answered; see `@oh-my-pi/pi-wire/vm`. */
 			canVms?: boolean;
 			/** The computer can run interactive terminals (`terminal-*` requests); see `@oh-my-pi/pi-wire/terminal`. */
@@ -1502,6 +1550,8 @@ export type CompanionReply =
 	| { t: "diag"; reqId: number; diag: CompanionDiag }
 	/** What the maintenance command printed (trimmed). */
 	| { t: "maintain"; reqId: number; output: string }
+	/** The update finished; `restarting`: the companion restarts itself in a moment (it does not when it was started by hand). */
+	| { t: "self-update"; reqId: number; output: string; restarting: boolean }
 	/**
 	 * `openElsewhere`: why a `start` that resumes a session was refused; see {@link SessionOpenElsewhereError}.
 	 * `changed`: a `file-write` was refused because the file changed on disk; its current version, null when deleted.
@@ -1540,6 +1590,7 @@ export type CompanionReply =
 	| { t: "inbox"; reqId: number; items: InboxItem[] }
 	| { t: "spend-limits"; reqId: number; limits: SpendLimits }
 	| { t: "pr-alerts"; reqId: number; settings: PrAlertSettings }
+	| ({ t: "home-network"; reqId: number } & HomeNetworkState)
 	| { t: "sessions"; reqId: number; sessions: SessionOverview[] }
 	| { t: "session-search"; reqId: number; results: SessionSearchHit[]; truncated: boolean }
 	| { t: "session-org"; reqId: number; doc: OrgDoc; rev: number }
@@ -1744,6 +1795,8 @@ export interface CompanionSnapshot {
 	canPrivate: boolean;
 	/** The companion names new omp sessions it starts (`name` on `start`). */
 	canName: boolean;
+	/** The companion can listen on the home network (`home-network` request). */
+	canHomeNetwork: boolean;
 	/** The companion can write, argue and store sparring sessions on code changes and designs. */
 	canSpar: boolean;
 	/** The companion can run, review and store design bake-offs. */
@@ -1834,6 +1887,10 @@ export interface CompanionSnapshot {
 	canTerminal: boolean;
 	/** A watched volume is below the limit now; null while all have room, or on a companion without the guard. */
 	disk: DiskHealth | null;
+	/** What the companion found wrong with this computer (relay, tmux, omp build, scratch folders); empty when nothing. */
+	health: readonly CompanionHealthItem[];
+	/** The companion's build and the newest release (`self-update` request); null on a companion that predates it. */
+	release: CompanionRelease | null;
 	/** Web Push application server key, once the companion has listed hosts. */
 	vapidKey: string | null;
 	/** Why the room is unreachable while `offline`; why this device is refused while `unpaired`. */
@@ -1889,6 +1946,7 @@ export const INITIAL_SNAPSHOT: CompanionSnapshot = {
 	canHighStakes: false,
 	canPrivate: false,
 	canName: false,
+	canHomeNetwork: false,
 	canSpar: false,
 	canBakeoff: false,
 	canBakeoffPatch: false,
@@ -1935,6 +1993,8 @@ export const INITIAL_SNAPSHOT: CompanionSnapshot = {
 	canVms: false,
 	canTerminal: false,
 	disk: null,
+	health: [],
+	release: null,
 	vapidKey: null,
 	error: null,
 };
@@ -1978,7 +2038,13 @@ export class CompanionClient {
 		this.#persist = persist;
 		this.#pairing = pairing;
 		this.#snapshot = { ...this.#snapshot, machine: pairing.machine ?? null, deviceId: pairing.device?.id ?? null };
-		this.#socket = new CollabSocket({ wsUrl: parsed.wsUrl, role: "guest", key: importRoomKey(parsed.key) });
+		this.#socket = new CollabSocket({
+			wsUrl: parsed.wsUrl,
+			localWsUrl: parsed.localWsUrl,
+			lanWsUrls: parsed.lanWsUrls,
+			role: "guest",
+			key: importRoomKey(parsed.key),
+		});
 		this.#socket.onOpen = () => {
 			recordEvent("companion", this.#everOpened ? "reconnected" : "connected");
 			this.#everOpened = true;
@@ -2500,6 +2566,12 @@ export class CompanionClient {
 		return (await this.#call({ t: "spend-limits", limits }, "spend-limits")).limits;
 	}
 
+	/** Whether the companion listens on the home network, and where; `enabled` switches it first when given. */
+	async homeNetwork(enabled?: boolean): Promise<HomeNetworkState> {
+		const { enabled: on, endpoints } = await this.#call({ t: "home-network", enabled }, "home-network");
+		return { enabled: on, endpoints };
+	}
+
 	/** The GitHub alert settings the companion uses; `settings` replaces them first when given. */
 	async prAlerts(settings?: PrAlertSettings): Promise<PrAlertSettings> {
 		return (await this.#call({ t: "pr-alerts", settings }, "pr-alerts")).settings;
@@ -2791,6 +2863,12 @@ export class CompanionClient {
 		return samples[samples.length >> 1];
 	}
 
+	/** Install the computer's newest omp release and restart its companion on it (needs `release.canUpdate`); resolves when the install finished, before the companion restarts. */
+	async selfUpdate(): Promise<{ output: string; restarting: boolean }> {
+		const { output, restarting } = await this.#call({ t: "self-update" }, "self-update", UPDATE_TIMEOUT_MS);
+		return { output, restarting };
+	}
+
 	/** Run a maintenance action on the computer; resolves with its trimmed output. */
 	async maintain(action: MaintainAction): Promise<string> {
 		const timeout = action === "update-omp" ? UPDATE_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
@@ -2914,6 +2992,7 @@ export class CompanionClient {
 				canHighStakes: frame.canHighStakes ?? false,
 				canPrivate: frame.canPrivate ?? false,
 				canName: frame.canName ?? false,
+				canHomeNetwork: frame.canHomeNetwork ?? false,
 				canSpar: frame.canSpar ?? false,
 				canBakeoff: frame.canBakeoff ?? false,
 				canBakeoffPatch: frame.canBakeoffPatch ?? false,
@@ -2960,6 +3039,8 @@ export class CompanionClient {
 				canVms: frame.canVms ?? false,
 				canTerminal: frame.canTerminal ?? false,
 				disk: frame.disk ?? null,
+				health: frame.health ?? [],
+				release: frame.release ?? null,
 				vapidKey: frame.vapidKey,
 				error: null,
 			});

@@ -20,6 +20,8 @@ const model = (patch: Partial<MenuModel> = {}): MenuModel => ({
 	companion: { kind: "starting" },
 	serviceInstalled: false,
 	update: { kind: "idle" },
+	version: "Version collab-v19.7.0-2",
+	omp: null,
 	windowVisible: true,
 	waiting: [],
 	shortcutLabel: "⌥⌘O",
@@ -62,6 +64,28 @@ describe("application menu", () => {
 		expect(companion(true).some(label => label.includes("Inside This App"))).toBe(true);
 	});
 
+	it("shows the app's version and the omp it runs, where it is looked for", () => {
+		const build = { kind: "build" as const, label: "collab-v19.7.0-2 (ctrlc03/oh-my-pi)" };
+		const mac = buildAppMenu(model({ omp: build }), actions);
+		expect(labels(mac[0]?.submenu)).toContain("Version collab-v19.7.0-2");
+		expect(labels(mac.find(item => item.label === "Companion")?.submenu)).toContain(
+			"omp collab-v19.7.0-2 (ctrlc03/oh-my-pi)",
+		);
+		expect(labels(buildAppMenu(model({ platform: "linux" }), actions)[0]?.submenu)).toContain(
+			"Version collab-v19.7.0-2",
+		);
+	});
+
+	it("offers the installer's command for a release this platform cannot install itself", () => {
+		calls.length = 0;
+		const items = buildAppMenu(model({ update: { kind: "available", tag: "collab-v19.8.0-1" } }), actions)[0]
+			?.submenu as MenuItemConstructorOptions[];
+		const item = items.find(entry => entry.label === "Update to collab-v19.8.0-1…")!;
+		expect(item.enabled).toBe(true);
+		(item.click as () => void)();
+		expect(calls).toEqual(["showInstaller"]);
+	});
+
 	it("wires the preference checkboxes to settings", () => {
 		calls.length = 0;
 		const app = buildAppMenu(model(), actions)[0]?.submenu as MenuItemConstructorOptions[];
@@ -83,6 +107,13 @@ describe("tray menu", () => {
 		expect(labels(items).slice(0, 3)).toEqual(["2 sessions need your input", "fix login · laptop", "docs"]);
 		(items[1]!.click as () => void)();
 		expect(calls).toEqual(["openSession c 1"]);
+	});
+
+	it("names the app's version and its omp", () => {
+		const items = labels(buildTrayMenu(model({ omp: { kind: "unreadable" } }), actions));
+		expect(items).toContain("Version collab-v19.7.0-2");
+		expect(items).toContain("omp: build not reported");
+		expect(labels(buildTrayMenu(model(), actions))).toContain("omp: looking…");
 	});
 
 	it("says nothing needs you, and offers show or hide and quit", () => {

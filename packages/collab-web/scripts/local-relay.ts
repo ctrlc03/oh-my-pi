@@ -19,6 +19,9 @@
  * rebound DNS name cannot reach it; a browser that opens it must come from an allowed
  * origin, and a browser can never be a room's host.
  *
+ * `LocalRelay.listenLan` opens a second kind of listener on a private network address (the companion's opt-in "home
+ * network" setting): the same rooms, but guests only, and nothing else is ever served on it (no app, no hosts, no pairing).
+ *
  * With an `app` handler the same server also answers ordinary HTTP requests (the companion serves the
  * web app this way, see ./local-app), and the origins it serves from join the allowed guest origins.
  */
@@ -26,6 +29,10 @@ import { rewriteEnvelopePeer, unpackEnvelope } from "../src/lib/link";
 
 const ROOM_PATH_RE = /^\/r\/([A-Za-z0-9_-]{10,64})$/;
 const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+/** A `Host` of a LAN listener: an IP address, never a name, so a rebound DNS name cannot reach it. */
+const IP_HOST_RE = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?$/i;
+/** A browser page served from the computer it runs on, whatever its port: the desktop app on another computer joins from one. */
+const LOOPBACK_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 const DEFAULT_PORT = 7466;
 
@@ -65,10 +72,26 @@ interface Room {
 	nextPeerId: number;
 }
 
+/** A listener on a private network address; see {@link LocalRelay.listenLan}. */
+export interface LanListener {
+	/** The address it listens on. */
+	hostname: string;
+	port: number;
+	/** Stops listening and drops the guests that joined through it; rooms and the loopback relay are untouched. */
+	stop(): void;
+}
+
 export interface LocalRelay {
 	/** ws://127.0.0.1:<port> — append `/r/<roomId>?role=…` to connect. */
 	url: string;
-	/** Closes every room and stops the server. Idempotent. */
+	/**
+	 * Serve this relay's rooms to guests on `hostname:port` as well (`port` 0: the operating system picks). Only
+	 * `GET /r/<roomId>?role=guest` of a room that exists is answered; every other request gets 404, a `role=host`
+	 * upgrade 404 too (rooms are hosted over loopback only), and a `Host` that is not an IP address 403. Throws what
+	 * `Bun.serve` throws, `EADDRINUSE` among it.
+	 */
+	listenLan(hostname: string, port: number): LanListener;
+	/** Closes every room and stops the server and its LAN listeners. Idempotent. */
 	stop(): void;
 }
 
@@ -82,7 +105,65 @@ export function startLocalRelay(port = 0, options: LocalRelayOptions = {}): Loca
 		(options.app !== undefined &&
 			(origin === `http://127.0.0.1:${server.port}` || origin === `http://localhost:${server.port}`));
 
-	const server = Bun.serve({
+	const websocket: Bun.WebSocketHandler<SocketData> = {
+		open(ws: RelaySocket): void {
+			const { roomId, role } = ws.data;
+			if (role === "host") {
+				if (rooms.has(roomId)) {
+					ws.close(4009, "a host is already connected for this room");
+					return;
+				}
+				rooms.set(roomId, { host: ws, guests: new Map(), nextPeerId: 1 });
+				return;
+			}
+			const room = rooms.get(roomId);
+			if (!room) {
+				ws.close(4004, "no such room");
+				return;
+			}
+			const peerId = room.nextPeerId++;
+			ws.data.peerId = peerId;
+			room.guests.set(peerId, ws);
+			room.host.send(JSON.stringify({ t: "peer-joined", peer: peerId }));
+		},
+		message(ws: RelaySocket, message: string | Buffer): void {
+			if (typeof message === "string") return; // clients never send TEXT
+			const room = rooms.get(ws.data.roomId);
+			if (!room) return;
+			if (ws.data.role === "host") {
+				const envelope = unpackEnvelope(message);
+				if (!envelope) return;
+				if (envelope.peerId === 0) {
+					for (const guest of room.guests.values()) guest.send(message);
+				} else {
+					room.guests.get(envelope.peerId)?.send(message);
+				}
+				return;
+			}
+			if (message.byteLength < 4) return;
+			rewriteEnvelopePeer(message, ws.data.peerId);
+			room.host.send(message);
+		},
+		close(ws: RelaySocket): void {
+			const { roomId, role, peerId } = ws.data;
+			const room = rooms.get(roomId);
+			if (!room) return;
+			if (role === "host") {
+				// Rejected second host: the live room is not ours to tear down.
+				if (room.host !== ws) return;
+				rooms.delete(roomId);
+				closeGuests(room);
+				room.guests.clear();
+				return;
+			}
+			if (room.guests.delete(peerId)) {
+				room.host.send(JSON.stringify({ t: "peer-left", peer: peerId }));
+			}
+		},
+	};
+
+	const lanListeners = new Set<Bun.Server<SocketData>>();
+	const server = Bun.serve<SocketData>({
 		port,
 		hostname: "127.0.0.1",
 		fetch(req, srv): Response | Promise<Response> | undefined {
@@ -104,72 +185,55 @@ export function startLocalRelay(port = 0, options: LocalRelayOptions = {}): Loca
 			if (srv.upgrade(req, { data })) return undefined;
 			return new Response("websocket upgrade required", { status: 426 });
 		},
-		websocket: {
-			open(ws: RelaySocket): void {
-				const { roomId, role } = ws.data;
-				if (role === "host") {
-					if (rooms.has(roomId)) {
-						ws.close(4009, "a host is already connected for this room");
-						return;
-					}
-					rooms.set(roomId, { host: ws, guests: new Map(), nextPeerId: 1 });
-					return;
-				}
-				const room = rooms.get(roomId);
-				if (!room) {
-					ws.close(4004, "no such room");
-					return;
-				}
-				const peerId = room.nextPeerId++;
-				ws.data.peerId = peerId;
-				room.guests.set(peerId, ws);
-				room.host.send(JSON.stringify({ t: "peer-joined", peer: peerId }));
-			},
-			message(ws: RelaySocket, message: string | Buffer): void {
-				if (typeof message === "string") return; // clients never send TEXT
-				const room = rooms.get(ws.data.roomId);
-				if (!room) return;
-				if (ws.data.role === "host") {
-					const envelope = unpackEnvelope(message);
-					if (!envelope) return;
-					if (envelope.peerId === 0) {
-						for (const guest of room.guests.values()) guest.send(message);
-					} else {
-						room.guests.get(envelope.peerId)?.send(message);
-					}
-					return;
-				}
-				if (message.byteLength < 4) return;
-				rewriteEnvelopePeer(message, ws.data.peerId);
-				room.host.send(message);
-			},
-			close(ws: RelaySocket): void {
-				const { roomId, role, peerId } = ws.data;
-				const room = rooms.get(roomId);
-				if (!room) return;
-				if (role === "host") {
-					// Rejected second host: the live room is not ours to tear down.
-					if (room.host !== ws) return;
-					rooms.delete(roomId);
-					closeGuests(room);
-					room.guests.clear();
-					return;
-				}
-				if (room.guests.delete(peerId)) {
-					room.host.send(JSON.stringify({ t: "peer-left", peer: peerId }));
-				}
-			},
-		},
+		websocket,
 	});
+
+	/** A browser on the home network joins from the configured origins, or from a page served on its own computer's loopback. */
+	const lanOriginAllowed = (origin: string): boolean =>
+		options.allowedOrigins === undefined ||
+		options.allowedOrigins.includes(origin) ||
+		LOOPBACK_ORIGIN_RE.test(origin);
 
 	return {
 		url: `ws://127.0.0.1:${server.port}`,
+		listenLan(hostname: string, lanPort: number): LanListener {
+			const lan = Bun.serve<SocketData>({
+				port: lanPort,
+				hostname,
+				// Nothing but guest websockets of existing rooms is ever served here, whatever the path.
+				fetch(req, srv): Response | undefined {
+					if (!IP_HOST_RE.test(req.headers.get("host") ?? "")) return new Response("forbidden", { status: 403 });
+					const url = new URL(req.url);
+					const match = ROOM_PATH_RE.exec(url.pathname);
+					if (req.method !== "GET" || !match || url.searchParams.get("role") !== "guest") {
+						return new Response("not found", { status: 404 });
+					}
+					const origin = req.headers.get("origin");
+					if (origin !== null && !lanOriginAllowed(origin)) return new Response("forbidden", { status: 403 });
+					if (!rooms.has(match[1]!)) return new Response("no such room", { status: 404 });
+					const data: SocketData = { roomId: match[1]!, role: "guest", peerId: 0 };
+					if (srv.upgrade(req, { data })) return undefined;
+					return new Response("websocket upgrade required", { status: 426 });
+				},
+				websocket,
+			});
+			lanListeners.add(lan);
+			return {
+				hostname,
+				port: lan.port as number,
+				stop(): void {
+					if (lanListeners.delete(lan)) lan.stop(true);
+				},
+			};
+		},
 		stop(): void {
 			for (const room of rooms.values()) {
 				closeGuests(room);
 				room.host.close(1001, "relay shutting down");
 			}
 			rooms.clear();
+			for (const lan of lanListeners) lan.stop(true);
+			lanListeners.clear();
 			server.stop(true);
 		},
 	};

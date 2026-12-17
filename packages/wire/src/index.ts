@@ -1321,6 +1321,53 @@ export function normalizeLocalRelayUrl(input: string): string | null {
 	return `ws://${url.hostname}:${url.port}`;
 }
 
+/**
+ * Query parameter of a collab link naming relays on the host's home network: `host:port` of the host computer's private
+ * address (`192.168.1.20:7468`), repeated for each address it has. A viewer on another computer of that network may
+ * reach one over plain `ws://` where the page allows it and skips the public relay; every other viewer ignores it.
+ */
+export const LAN_RELAY_LINK_PARAM = "lan";
+
+/** The most `lan` relays a link carries or a viewer tries: each unreachable one costs a connect timeout. */
+export const MAX_LAN_RELAYS = 3;
+
+/** Whether `host` (a URL hostname: dotted IPv4, or a bracketed IPv6) is an address on a private or link-local network, never a public one. */
+function isPrivateLanHost(host: string): boolean {
+	const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+	if (v4) {
+		const [a, b] = [Number(v4[1]), Number(v4[2])];
+		return (
+			a === 10 ||
+			(a === 172 && b >= 16 && b <= 31) ||
+			(a === 192 && b === 168) ||
+			(a === 169 && b === 254) ||
+			(a === 100 && b >= 64 && b <= 127)
+		);
+	}
+	// Unique local addresses (fc00::/7); link-local ones need a zone id, which a URL cannot carry.
+	return /^\[f[cd][0-9a-f]{2}:[0-9a-f:]*\]$/.test(host);
+}
+
+/**
+ * Normalize a home-network relay address (`192.168.1.20:7468`, `ws://10.0.0.5:7468`) into `ws://<host>:<port>`. Null
+ * unless the host is a private IP address (RFC 1918, link-local, 100.64/10 as Tailscale uses, or an IPv6 unique local
+ * address) with an explicit port and no path, query or fragment: a link must never steer a viewer's WebSocket at a public
+ * host, or at a name that could be rebound to one.
+ */
+export function normalizeLanRelayUrl(input: string): string | null {
+	const text = input.trim();
+	let url: URL;
+	try {
+		url = new URL(text.includes("://") ? text : `ws://${text}`);
+	} catch {
+		return null;
+	}
+	if (url.protocol !== "ws:" && url.protocol !== "http:") return null;
+	if (!isPrivateLanHost(url.hostname) || !url.port) return null;
+	if (url.pathname !== "/" || url.search || url.hash || url.username || url.password) return null;
+	return `ws://${url.hostname}:${url.port}`;
+}
+
 export interface ParsedCollabLink {
 	/** wss://host[:port]/r/<roomId> — no query, no fragment. */
 	wsUrl: string;
@@ -1330,6 +1377,8 @@ export interface ParsedCollabLink {
 	writeToken?: Uint8Array;
 	/** ws://<loopback>:<port>/r/<roomId>: the same room on the host machine's own relay; absent when the link names none. */
 	localWsUrl?: string;
+	/** ws://<private address>:<port>/r/<roomId>: the same room on relays on the host's home network, in the order the link lists them; absent when the link names none. */
+	lanWsUrls?: string[];
 }
 
 const ROOM_PATH_RE = /^\/r\/([A-Za-z0-9_-]{10,64})(?:\.([A-Za-z0-9_-]+))?$/;
@@ -1417,7 +1466,8 @@ export function normalizeRelayOrigin(relayUrl: string): { origin: string } | { e
  * 32-byte key, which is also the pre-token link format.
  *
  * `localRelayUrl` (a loopback relay the host also serves the room on) is appended as
- * `?local=<host:port>`. Such a link always names its relay explicitly: a bare
+ * `?local=<host:port>`, and each of `lanRelayUrls` (relays on the host's home network, see
+ * {@link LAN_RELAY_LINK_PARAM}) as `lan=<host:port>`. Such a link always names its relay explicitly: a bare
  * `<roomId>.<key>?local=…` would not parse in a client that predates the parameter,
  * while `<host>/r/<roomId>.<key>?local=…` only has its query ignored.
  */
@@ -1427,6 +1477,7 @@ export function formatCollabLink(
 	key: Uint8Array,
 	writeToken?: Uint8Array,
 	localRelayUrl?: string,
+	lanRelayUrls?: readonly string[],
 ): string {
 	const normalized = normalizeRelayOrigin(relayUrl);
 	if ("error" in normalized) throw new Error(normalized.error);
@@ -1441,11 +1492,23 @@ export function formatCollabLink(
 	if (localRelayUrl !== undefined && local === null) {
 		throw new Error(`Invalid local relay URL: ${localRelayUrl} (use ws://127.0.0.1:<port>)`);
 	}
-	if (local === null && normalized.origin === DEFAULT_RELAY_URL) return `${roomId}.${keyText}`;
+	const lan: string[] = [];
+	for (const input of lanRelayUrls ?? []) {
+		const normalizedLan = normalizeLanRelayUrl(input);
+		if (normalizedLan === null) {
+			throw new Error(`Invalid home network relay URL: ${input} (use ws://<private address>:<port>)`);
+		}
+		if (!lan.includes(normalizedLan) && lan.length < MAX_LAN_RELAYS) lan.push(normalizedLan);
+	}
+	if (local === null && lan.length === 0 && normalized.origin === DEFAULT_RELAY_URL) return `${roomId}.${keyText}`;
 	const compact = normalized.origin.startsWith("wss://")
 		? normalized.origin.slice("wss://".length)
 		: normalized.origin;
-	const query = local === null ? "" : `?${LOCAL_RELAY_LINK_PARAM}=${local.slice("ws://".length)}`;
+	const params = [
+		...(local === null ? [] : [`${LOCAL_RELAY_LINK_PARAM}=${local.slice("ws://".length)}`]),
+		...lan.map(relay => `${LAN_RELAY_LINK_PARAM}=${relay.slice("ws://".length)}`),
+	];
+	const query = params.length === 0 ? "" : `?${params.join("&")}`;
 	return `${compact}/r/${roomId}.${keyText}${query}`;
 }
 
@@ -1501,12 +1564,19 @@ export function parseCollabLink(link: string): ParsedCollabLink | { error: strin
 	const writeToken = secret.byteLength > ROOM_KEY_BYTES ? secret.subarray(ROOM_KEY_BYTES) : undefined;
 	// An unusable `local` value drops the optimisation, never the link.
 	const localRelay = normalizeLocalRelayUrl(url.searchParams.get(LOCAL_RELAY_LINK_PARAM) ?? "");
+	const lanWsUrls: string[] = [];
+	for (const value of url.searchParams.getAll(LAN_RELAY_LINK_PARAM)) {
+		const lan = normalizeLanRelayUrl(value);
+		const ws = lan === null ? null : `${lan}/r/${roomId}`;
+		if (ws !== null && !lanWsUrls.includes(ws) && lanWsUrls.length < MAX_LAN_RELAYS) lanWsUrls.push(ws);
+	}
 	return {
 		wsUrl: `${normalized.origin}/r/${roomId}`,
 		roomId,
 		key,
 		writeToken,
 		...(localRelay ? { localWsUrl: `${localRelay}/r/${roomId}` } : {}),
+		...(lanWsUrls.length > 0 ? { lanWsUrls } : {}),
 	};
 }
 

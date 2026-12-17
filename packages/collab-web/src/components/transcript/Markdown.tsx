@@ -9,8 +9,11 @@ import { isRelativeLink, linkedFilePath } from "../../lib/file-viewer";
 import { escapeHtml } from "../../lib/format";
 import { sanitizeSvg } from "../../lib/svg-sanitize";
 import { DiagramFigure } from "../diagram/DiagramFigure";
+import { applyChipStates, CHIP_SELECTOR, type MarkdownFleetAccess } from "./live-chips";
+import { whenNear } from "./lazy-near";
 import { mathExtension } from "./math";
 import { richMarkdownExtensions } from "./rich-blocks";
+import { chartCandidate, tableCells } from "./table-cells";
 
 function unescapeHtml(raw: string): string {
 	const parseCodePoint = (value: number): string => {
@@ -102,10 +105,12 @@ const md = new Marked({
 			return `<div class="tr-code${diagram}" data-lang="${escapeHtml(language || "text")}"><pre><code${cls}>${escaped ? code : escapeHtml(code)}</code></pre><button type="button" class="tr-copy" aria-label="Copy code"></button></div>\n`;
 		},
 		link({ href, title, tokens }) {
-			// A file:line chip is a link of its own: inside a label it stays text.
+			// A file:line or agent chip is a link of its own: inside a label it stays text.
 			const inner = this.parser.parseInline(
 				tokens.map(token =>
-					token.type === "location" ? ({ type: "text", raw: token.raw, text: token.raw } as Token) : token,
+					token.type === "location" || token.type === "fleet-ref"
+						? ({ type: "text", raw: token.raw, text: token.raw } as Token)
+						: token,
 				),
 			);
 			const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
@@ -155,6 +160,13 @@ export interface MarkdownFileAccess {
 	 * that do not pass their own {@link ResolveImage}.
 	 */
 	readImage?: ResolveImage;
+	/**
+	 * Reads an HTML file of the session's folder a reply embeds (`<iframe src="demo.html">`) as text, for a sandboxed
+	 * preview; null when it cannot be shown, which leaves the link to it. Absent where files cannot be read.
+	 */
+	readPage?(href: string): Promise<string | null>;
+	/** What `agent://<id>` / `proc://<id>` chips show and do; without it they stay neutral and inert. */
+	fleet?: MarkdownFleetAccess;
 }
 
 /**
@@ -216,9 +228,16 @@ function MarkdownBody({ html, resolveImage: given }: { html: string; resolveImag
 	const root = useRef<HTMLDivElement>(null);
 	const [mounts, setMounts] = useState<readonly DiagramMount[]>([]);
 	const files = useContext(MarkdownFiles);
+	const fleet = files?.fleet;
 	const openLink = files?.open;
 	const resolveImage = given ?? files?.readImage;
+	const readPage = files?.readPage;
 	const onClick = (e: MouseEvent<HTMLDivElement>): void => {
+		const chip = (e.target as Element).closest<HTMLElement>(CHIP_SELECTOR);
+		if (chip) {
+			fleet?.open(chip.dataset.fleetId ?? "");
+			return;
+		}
 		const link = (e.target as Element).closest<HTMLAnchorElement>("a[data-md-file]");
 		if (link) {
 			e.preventDefault();
@@ -258,11 +277,21 @@ function MarkdownBody({ html, resolveImage: given }: { html: string; resolveImag
 		}
 		setMounts(prev => (prev.length === 0 && found.length === 0 ? prev : found));
 	}, [html]);
-	// Relative images carry no `src` until the owner of the document says where to read them from.
+	// `agent://<id>` / `proc://<id>` chips carry only their id in the markup; their state is written in here and kept
+	// current while the session's agents change, so a status change never re-renders the Markdown.
+	useLayoutEffect(() => {
+		const el = root.current;
+		if (el === null || el.querySelector(CHIP_SELECTOR) === null) return;
+		applyChipStates(el, fleet);
+		return fleet?.subscribe(() => applyChipStates(el, fleet));
+	}, [html, fleet]);
+	// Relative images carry no `src` until the owner of the document says where to read them from, and are read only
+	// as they come near the screen.
 	useEffect(() => {
 		if (resolveImage === undefined) return;
 		let live = true;
-		for (const img of root.current?.querySelectorAll<HTMLImageElement>("img[data-md-src]") ?? []) {
+		const cancel = whenNear(Array.from(root.current?.querySelectorAll("img[data-md-src]") ?? []), el => {
+			const img = el as HTMLImageElement;
 			void resolveImage(img.dataset.mdSrc ?? "").then(
 				url => {
 					if (!live) return;
@@ -273,11 +302,69 @@ function MarkdownBody({ html, resolveImage: given }: { html: string; resolveImag
 					if (live) img.dataset.broken = "";
 				},
 			);
-		}
+		});
+		return () => {
+			live = false;
+			cancel();
+		};
+	}, [html, resolveImage]);
+	// A local HTML page a reply embeds is read through the session as it comes near, then shown in a frame with no
+	// origin of its own (never `allow-same-origin`, so it cannot reach this app's storage). It inherits this page's
+	// Content-Security-Policy, which is why it is shown as a document, not loaded from an address on this origin.
+	useEffect(() => {
+		if (readPage === undefined) return;
+		let live = true;
+		const cancel = whenNear(Array.from(root.current?.querySelectorAll("a[data-md-page]") ?? []), el => {
+			const link = el as HTMLAnchorElement;
+			void readPage(link.dataset.mdFile ?? "").then(
+				page => {
+					if (!live || page === null || link.parentElement === null) return;
+					const frame = document.createElement("iframe");
+					frame.className = "tr-page-frame";
+					frame.setAttribute("sandbox", "allow-scripts allow-forms");
+					frame.referrerPolicy = "no-referrer";
+					frame.title = link.textContent ?? "";
+					if (link.dataset.mdWidth) frame.style.width = link.dataset.mdWidth;
+					if (link.dataset.mdHeight) frame.style.height = link.dataset.mdHeight;
+					frame.srcdoc = page;
+					link.after(frame);
+				},
+				() => {},
+			);
+		});
+		return () => {
+			live = false;
+			cancel();
+		};
+	}, [html, readPage]);
+	// A table of numbers the terminal would chart gets the same chart under it (its planner is loaded on demand).
+	useEffect(() => {
+		const tables = Array.from(
+			root.current?.querySelectorAll<HTMLTableElement>("table:not([data-charted])") ?? [],
+		).filter(chartCandidate);
+		if (tables.length === 0) return;
+		let live = true;
+		void import("./table-chart").then(
+			({ tableChartSvg }) => {
+				if (!live) return;
+				for (const table of tables) {
+					const [header, rows] = tableCells(table);
+					const svg = tableChartSvg(header, rows);
+					const drawing = svg === undefined ? null : sanitizeSvg(svg);
+					table.dataset.charted = "";
+					if (drawing === null) continue;
+					const figure = document.createElement("div");
+					figure.className = "tr-chart tr-svg-figure";
+					figure.append(drawing);
+					table.after(figure);
+				}
+			},
+			() => {},
+		);
 		return () => {
 			live = false;
 		};
-	}, [html, resolveImage]);
+	}, [html]);
 	return (
 		<>
 			<div ref={root} className="tr-md" onClick={onClick} dangerouslySetInnerHTML={inner} />

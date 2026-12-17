@@ -153,6 +153,7 @@ describe("serving the app", () => {
 		// The JSON-LD block and the external module are not inline scripts.
 		expect(csp.match(/'sha256-/g)).toHaveLength(1);
 		expect(csp).toContain("frame-ancestors 'none'");
+		expect(csp).toContain("frame-src https: http:");
 		expect(csp).not.toContain("'unsafe-eval'");
 		expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
 	});

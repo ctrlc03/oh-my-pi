@@ -60,6 +60,7 @@ import { toLayout } from "../../lib/zoom";
 import type { ToolRenderHost } from "../../tool-render";
 import { type HideArgs, useBlocks } from "./use-blocks";
 import { buildChatItems, type ChatItem, type ChatToolCall } from "./chat-items";
+import { useMarkdownFleet } from "./live-chips";
 import { Markdown, type MarkdownFileAccess, MarkdownFiles, StreamingMarkdown } from "./Markdown";
 import { BlockShell, BlocksContext, type HideView, HiddenRowContext, useFlash } from "./Block";
 import { HiddenMarker } from "./HiddenMarker";
@@ -1159,11 +1160,21 @@ export function Transcript(props: TranscriptProps): ReactNode {
 	const start = pinnedStart === null ? tailStart : Math.max(floor, Math.min(pinnedStart, tailStart));
 	const visible = useMemo(() => entries.slice(start), [entries, start]);
 	// A reply's link to a file on the host (`[ROADMAP.md](ROADMAP.md)`, `src/a.ts:42`) opens it in the session's viewer
-	// or editor; an image it embeds by its path (`<img src="docs/arch.png">`) is read from the session's folder.
+	// or editor; an image it embeds by its path (`<img src="docs/arch.png">`) is read from the session's folder, an HTML
+	// page by its path is previewed in a sandboxed frame, and `agent://<id>` chips show the session's agents live.
+	const fleet = useMarkdownFleet(host);
 	const markdownFiles = useMemo<MarkdownFileAccess>(() => {
 		const open = host?.openFile;
 		const read = host?.readImage;
+		const readPage = host?.readPage;
 		return {
+			fleet,
+			readPage:
+				readPage &&
+				(href => {
+					const path = linkedFilePath(href);
+					return path === null ? Promise.resolve(null) : readPage(path);
+				}),
 			open:
 				open &&
 				((href, line) => {
@@ -1177,7 +1188,7 @@ export function Transcript(props: TranscriptProps): ReactNode {
 					return path === null ? Promise.resolve(null) : read(path);
 				}),
 		};
-	}, [host]);
+	}, [host, fleet]);
 	const otherModels = useMemo(() => answeredByOtherModel(entries, sessionModel), [entries, sessionModel]);
 
 	// A tool result always follows its call, so visible rows only pair with visible results.
@@ -1448,6 +1459,7 @@ export function Transcript(props: TranscriptProps): ReactNode {
 		onSendToAgent,
 		onEdit,
 		onChanges,
+		openFile: host?.openFile,
 		hide: hideArgs,
 	});
 

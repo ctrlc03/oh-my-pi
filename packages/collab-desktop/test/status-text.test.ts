@@ -55,6 +55,11 @@ describe("updateMenuItem", () => {
 			action: "restart",
 			label: "Restart to Update to collab-v1.2.3-1",
 		});
+		expect(updateMenuItem({ kind: "available", tag: "collab-v1.2.3-1" })).toEqual({
+			label: "Update to collab-v1.2.3-1…",
+			enabled: true,
+			action: "installer",
+		});
 		expect(updateMenuItem({ kind: "unsupported", reason: "dev" })).toBeNull();
 	});
 });

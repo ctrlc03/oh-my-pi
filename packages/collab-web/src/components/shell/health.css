@@ -1,0 +1,35 @@
+/* ---- companion health and update notes on a computer's card ---- */
+.sh-health-fix {
+	color: var(--fg-muted);
+}
+
+.sh-update-note {
+	align-items: center;
+}
+
+.sh-update-note svg {
+	margin-top: 0;
+	color: var(--accent);
+}
+
+.sh-update-note-text {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.sh-update-note-sub {
+	color: var(--fg-muted);
+}
+
+.sh-update-note-bad {
+	color: var(--err);
+}
+
+@media (any-pointer: coarse) {
+	.sh-update-note .sh-btn {
+		min-height: 44px;
+	}
+}

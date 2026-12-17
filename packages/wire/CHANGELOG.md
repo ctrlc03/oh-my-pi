@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `lan=` to collab links: `formatCollabLink` takes `lanRelayUrls` (private-network relays the host also serves the room on, at most `MAX_LAN_RELAYS`), `parseCollabLink` returns them as `lanWsUrls`, and `normalizeLanRelayUrl` accepts only private IP addresses with a port. Links without it parse and format as before.
+
 ### Changed
 
 - `SessionSpend` (`state.spend`) reports the host's `session.maxCost` cost gate: `costUsd`, `maxCostUsd?` and `capped`. `tokens` and `maxTokens` are removed (the host's token cap no longer exists); hosts that predate the change still send them and guests ignore them, and `maxCostUsd` is optional because such hosts could cap tokens only.

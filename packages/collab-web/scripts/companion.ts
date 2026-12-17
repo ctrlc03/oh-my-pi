@@ -80,7 +80,15 @@
  * low, and is plugged in again.
  */
 
-import { foreignHostLauncher, isCompiled, selfCommand } from "./build-identity";
+import {
+	BUILD_TAG,
+	buildLabel,
+	foreignHostLauncher,
+	IS_FORK_BUILD,
+	isCompiled,
+	RELEASE_REPO,
+	selfCommand,
+} from "./build-identity";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -119,6 +127,7 @@ import {
 	generateRoomId,
 	type ParsedCollabLink,
 	parseCollabLink,
+	withLanRelays,
 } from "../src/lib/link";
 import { parseHidden } from "../src/lib/hidden-messages";
 import { parseOrg } from "../src/lib/session-org";
@@ -182,7 +191,14 @@ import { createReviewCache } from "./companion-review-cache";
 import { createReviewNotes } from "./companion-review-notes";
 import { buildInbox } from "./companion-inbox";
 import { consumeInvite, type DeviceRecord, DeviceRegistry, issueInvite, parseDevices } from "./companion-devices";
-import { installService, managedBy, openCommand, pairCommand, uninstallService } from "./companion-service";
+import {
+	installService,
+	managedBy,
+	openCommand,
+	pairCommand,
+	startedByHandHint,
+	uninstallService,
+} from "./companion-service";
 import {
 	findSessionFile,
 	foreignTranscriptsDir,
@@ -209,6 +225,7 @@ import {
 } from "./companion-hibernate";
 import { createVmFeature } from "./companion-vm";
 import { createSessionLister } from "./companion-list";
+import { HomeNetwork } from "./companion-home-network";
 import { previousRelayPort, preferredRelayPort, startCompanionRelay } from "./companion-local-relay";
 import {
 	findRunningEndpoint,
@@ -225,7 +242,10 @@ import { RoomHost, relayProxy } from "./companion-room";
 import { embeddedApp } from "./local-app-embedded";
 import { type AppState, createLocalAppHandler, loadEmbeddedBuild } from "./local-app";
 import { startSourceApp } from "./local-app-source";
-import { restartCompanion, updateOmp } from "./companion-maintain";
+import { restartCompanion, runOmp, UPDATE_TIMEOUT_MS, updateOmp } from "./companion-maintain";
+import { collectSlowFacts, evaluateHealth, readOmpBuild, SLOW_FACTS_MS, type SlowFacts } from "./companion-health";
+import { createReleaseWatcher, releaseStatus } from "./companion-release";
+import { createSelfUpdater } from "./companion-selfupdate";
 import { findSessionHolders } from "./companion-open";
 import { capturePane, paneSessionName } from "./companion-pane";
 import { createTerminals, terminalsSupported } from "./companion-terminal";
@@ -438,6 +458,8 @@ interface CompanionState {
 	/** Paired devices; each holds its own push subscription. */
 	devices: DeviceRecord[];
 	spend?: SpendState;
+	/** Home network connections (see `companion-home-network.ts`) are on; absent: off. */
+	homeNetwork?: boolean;
 }
 
 async function omp(args: string[]): Promise<string> {
@@ -485,6 +507,7 @@ async function loadState(relayUrl: string, rotate: boolean): Promise<CompanionSt
 						hasVapid ? { ...device, subscription } : device,
 					),
 					spend: parseSpendState(raw.spend),
+					...(raw.homeNetwork === true ? { homeNetwork: true } : {}),
 				};
 				// Before devices authenticated, subscriptions were kept top-level and cannot be attributed to a
 				// device: they are dropped (devices register again on launch), and so is the field.
@@ -697,6 +720,8 @@ function startLocalApp(): () => AppState {
  * the public one. `--no-local-relay` turns it off.
  */
 let localRelayUrl: string | undefined;
+/** The opt-in listener on this computer's private addresses; exists whenever the local relay does, listening only while the setting is on. */
+let homeNetwork: HomeNetwork | undefined;
 /** The relay also serves the web app (`--no-local-app` turns that off; it needs the relay). */
 const serveApp =
 	!flags.includes("--no-local-app") && !flags.includes("--no-local-relay") && (!isCompiled || embeddedApp !== null);
@@ -717,6 +742,8 @@ if (!flags.includes("--no-local-relay")) {
 			app: serveApp ? createLocalAppHandler(() => appState()) : undefined,
 		});
 		localRelayUrl = started.url;
+		homeNetwork = new HomeNetwork({ relay: started.relay, log: line => console.log(`companion: ${line}`) });
+		if (state.homeNetwork === true) homeNetwork.enable();
 		console.log(`local relay on ${localRelayUrl}: sessions started from the app are also served there`);
 		console.log(`for sessions started by hand, set collab.localRelayUrl to ${localRelayUrl}`);
 		const port = Number(new URL(started.url).port);
@@ -735,6 +762,15 @@ if (!flags.includes("--no-local-relay")) {
 	} catch (err) {
 		console.error(`companion: local relay unavailable, sessions use the public relay only: ${errorText(err)}`);
 	}
+}
+
+/**
+ * `link` with the home network addresses this computer listens on now, for the links handed to devices: omp builds a
+ * session's link knowing only the loopback relay, so the companion adds the rest. Unchanged while the setting is off.
+ */
+function withHomeNetwork(link: string): string {
+	const endpoints = homeNetwork?.endpoints() ?? [];
+	return endpoints.length === 0 ? link : withLanRelays(link, endpoints);
 }
 
 // ── room ─────────────────────────────────────────────────────────────────────
@@ -1466,6 +1502,8 @@ async function refresh(targetPeer?: number): Promise<void> {
 		...personal.hostsFields(extras.canStart),
 		...privateHostsFields(extras.canStart),
 		canName: extras.canStart,
+		canHomeNetwork: homeNetwork !== undefined,
+		...healthFields(extras.canStart),
 	};
 	const json = JSON.stringify(frame);
 	if (json !== lastHostsJson) for (const peer of peers) room.send(frame, peer, zipPeers.has(peer));
@@ -2189,6 +2227,63 @@ async function setSubscription(deviceId: string, subscription: unknown, on: bool
 	schedulePoll();
 }
 
+// ── health and updates ───────────────────────────────────────────────────────
+
+/** The public relay holds this companion as host of the room now; `publicRelayDownSince` is when it last stopped (or start). */
+let publicRelayOpen = false;
+let publicRelayDownSince = Date.now();
+/** Facts that are slow to read (the omp build, the scratch folder), refreshed every ten minutes. */
+let slowFacts: SlowFacts = { ompBuild: null, scratchBlockedBy: null };
+/** This binary can replace itself from its repository's releases (a compiled fork build), so it asks GitHub for them. */
+const followsReleases = isCompiled && IS_FORK_BUILD;
+const releases = createReleaseWatcher({ repo: RELEASE_REPO, onChange: () => void refresh() });
+const selfUpdater = createSelfUpdater(
+	{
+		release: async () => {
+			if (followsReleases) await releases.refresh();
+			return releaseStatus({
+				buildTag: BUILD_TAG,
+				latestTag: followsReleases ? releases.peek() : null,
+				compiled: isCompiled,
+				followsFork: IS_FORK_BUILD,
+			});
+		},
+		runUpdate: () => runOmp(process.execPath, ["update"], UPDATE_TIMEOUT_MS),
+		installedBuild: () => readOmpBuild(process.execPath),
+		restart: () => {
+			if (managedBy() === null) return false;
+			restartCompanion();
+			return true;
+		},
+		startedByHandHint: startedByHandHint(),
+	},
+	() => void refresh(),
+);
+
+/** The `health` and `release` fields of the hosts frame; `health` is left out while nothing is wrong, so the frame stays the same. */
+function healthFields(tmux: boolean): Pick<Extract<CompanionReply, { t: "hosts" }>, "health" | "release"> {
+	const health = evaluateHealth({
+		...slowFacts,
+		relay: { open: publicRelayOpen, downMs: publicRelayOpen ? 0 : Date.now() - publicRelayDownSince },
+		tmux,
+		companionBuild: isCompiled ? buildLabel() : null,
+	});
+	const release = releaseStatus({
+		buildTag: BUILD_TAG,
+		latestTag: followsReleases ? releases.peek() : null,
+		compiled: isCompiled,
+		followsFork: IS_FORK_BUILD,
+	});
+	return {
+		...(health.length > 0 ? { health } : {}),
+		release: {
+			...release,
+			...(selfUpdater.updating ? { updating: true } : {}),
+			...(selfUpdater.lastError !== null ? { error: selfUpdater.lastError } : {}),
+		},
+	};
+}
+
 /** When a relay's open counts, and when to host the room there again after a close; see ./companion-reconnect. */
 const reconnector = new RoomReconnector({
 	connect: route => room.connect(route),
@@ -2197,6 +2292,7 @@ const reconnector = new RoomReconnector({
 		return () => clearTimeout(timer);
 	},
 	confirmed: route => {
+		if (route === "public") publicRelayOpen = true;
 		recordRelayEvent("open", `room open (${route} relay)`);
 		console.log(`companion: room open on the ${route} relay, waiting for devices`);
 	},
@@ -2339,7 +2435,11 @@ room.onFrame = (frame, fromPeer) => {
 				const instanceId = checkInstanceId(frame.instanceId);
 				// Opening a hibernated session, or sending it a message through its link, starts omp on it again first.
 				const resumed = await hibernation.wake(instanceId);
-				return { t: "link", reqId: frame.reqId, url: await lister.link(resumed ?? instanceId) };
+				return {
+					t: "link",
+					reqId: frame.reqId,
+					url: withHomeNetwork(await lister.link(resumed ?? instanceId)),
+				};
 			});
 			return;
 		case "push":
@@ -2523,7 +2623,11 @@ room.onFrame = (frame, fromPeer) => {
 			return;
 		case "share":
 			respond(frame.reqId, async () => {
-				return { t: "link", reqId: frame.reqId, url: await lister.share(checkInstanceId(frame.instanceId)) };
+				return {
+					t: "link",
+					reqId: frame.reqId,
+					url: withHomeNetwork(await lister.share(checkInstanceId(frame.instanceId))),
+				};
 			});
 			return;
 		case "inbox":
@@ -2554,6 +2658,26 @@ room.onFrame = (frame, fromPeer) => {
 					t: "spend-limits",
 					reqId: frame.reqId,
 					limits: state.spend?.limits ?? { dailyUsd: null, sessionUsd: null },
+				};
+			});
+			return;
+		case "home-network":
+			respond(frame.reqId, async () => {
+				if (homeNetwork === undefined) {
+					throw new Error("this companion runs no local relay, so it cannot listen on the home network");
+				}
+				if (frame.enabled !== undefined) {
+					if (typeof frame.enabled !== "boolean") throw new Error("invalid request");
+					if (frame.enabled) homeNetwork.enable();
+					else homeNetwork.disable();
+					state.homeNetwork = frame.enabled ? true : undefined;
+					await saveState(state);
+				}
+				return {
+					t: "home-network",
+					reqId: frame.reqId,
+					enabled: homeNetwork.enabled,
+					endpoints: homeNetwork.endpoints(),
 				};
 			});
 			return;
@@ -3463,9 +3587,16 @@ room.onFrame = (frame, fromPeer) => {
 				return {
 					t: "invite",
 					reqId: frame.reqId,
-					url: formatPairingUrl(webUrl, roomLink, issued.invite),
+					url: formatPairingUrl(webUrl, withHomeNetwork(roomLink), issued.invite),
 					expiresAt: issued.expiresAt,
 				};
+			});
+			return;
+		case "self-update":
+			// Same gate as every request here: only an authenticated paired device got this far (deviceId is its id).
+			respond(frame.reqId, async () => {
+				const { output, restarting } = await selfUpdater.run(deviceId);
+				return { t: "self-update", reqId: frame.reqId, output, restarting };
 			});
 			return;
 		case "maintain":
@@ -3487,6 +3618,10 @@ room.onFrame = (frame, fromPeer) => {
 };
 
 room.onClose = (route, reason, willReconnect) => {
+	if (route === "public" && publicRelayOpen) {
+		publicRelayOpen = false;
+		publicRelayDownSince = Date.now();
+	}
 	// Only the guests that came through the relay that closed are gone.
 	for (const peer of [...peers, ...peerDevice.keys()]) if (RoomHost.routeOf(peer) === route) dropPeer(peer);
 	reconnector.closed(route, reason, willReconnect);
@@ -3495,6 +3630,18 @@ room.onClose = (route, reason, willReconnect) => {
 room.connect();
 schedulePoll();
 diskGuard.start();
+const readSlowFacts = (): void => {
+	collectSlowFacts({ ompBin, configDir }).then(
+		facts => {
+			if (JSON.stringify(facts) === JSON.stringify(slowFacts)) return;
+			slowFacts = facts;
+			void refresh();
+		},
+		err => console.error(`companion: health checks failed: ${errorText(err)}`),
+	);
+};
+readSlowFacts();
+setInterval(readSlowFacts, SLOW_FACTS_MS).unref();
 // Loading the codemap module is slow and may fail on a checkout without the native extractor: never block startup on it.
 void loadCodemap().then(ready => {
 	codemapReady = ready;

@@ -39,6 +39,7 @@ import {
 	isRunnable,
 	lockDeps,
 	printLocalLink,
+	readOmpBuild,
 	run,
 	serviceFile,
 	serviceInstalled,
@@ -53,9 +54,10 @@ import { externalUrl, isAppUrl, permissionAllowed, trustedSender } from "./secur
 import { diffReports, notificationsFor, parseReport, trayView, type TrayView } from "./session-state";
 import { type Settings, SettingsStore, readText } from "./settings";
 import { acceleratorLabel, installCommand, pageForStatus, statusPageHtml } from "./status-text";
-import { downloadVerified, fetchOffer, shellQuote, stageUpdate, swapScript } from "./updater";
+import { downloadVerified, fetchNewerTag, fetchOffer, shellQuote, stageUpdate, swapScript } from "./updater";
 import type { TestHook } from "./test-hook";
 import type { UpdateStatus } from "./update-status";
+import { appVersionLabel, type OmpInfo, ompLine, versionLine } from "./version-text";
 import { loadWindowState, MIN_SIZE, restoreBounds, saveWindowState } from "./window-state";
 
 const {
@@ -67,6 +69,7 @@ const {
 	dialog,
 	globalShortcut,
 	ipcMain,
+	clipboard,
 	nativeImage,
 	screen,
 	session,
@@ -148,6 +151,10 @@ async function main(): Promise<void> {
 	let shuttingDown = false;
 	let shortcutRegistered = false;
 	let updateStatus: UpdateStatus = { kind: "idle" };
+	/** The omp the companion runs with; null until asked. */
+	let ompInfo: OmpInfo = null;
+	/** The newest tag the user was told about by a notification, so an hourly check does not tell again. */
+	let announcedTag: string | null = null;
 	let staged: { bundle: string; stagingDir: string; tag: string } | null = null;
 	let unavailableShown: string | null = null;
 	const pairingChecked = new Set<string>();
@@ -484,6 +491,7 @@ async function main(): Promise<void> {
 		openSession: (computerId, instanceId) => openSession({ computerId, instanceId }),
 		checkForUpdates: () => void checkForUpdates(true),
 		restartToUpdate: () => void shutdown(true),
+		showInstaller: () => void showInstaller(),
 		restartCompanion: () => void restartCompanion(),
 		openCompanionLog: () => void shell.openPath(companionLog),
 		pairAgain: () =>
@@ -517,6 +525,8 @@ async function main(): Promise<void> {
 			companion: supervisor.status,
 			serviceInstalled: serviceInstalled(home, platform),
 			update: updateStatus,
+			version: versionLine(build, app.getVersion()),
+			omp: ompInfo,
 			windowVisible: win !== null && !win.isDestroyed() && win.isVisible(),
 			waiting: view.waiting,
 			shortcutLabel: acceleratorLabel(current.shortcut, platform),
@@ -525,6 +535,12 @@ async function main(): Promise<void> {
 
 	function rebuildMenus(): void {
 		const model = menuModel();
+		app.setAboutPanelOptions({
+			applicationName: APP_NAME,
+			applicationVersion: appVersionLabel(build, app.getVersion()),
+			credits: ompLine(ompInfo),
+			copyright: "Stencil Labs, Inc.",
+		});
 		Menu.setApplicationMenu(Menu.buildFromTemplate(buildAppMenu(model, actions)));
 		tray?.setContextMenu(Menu.buildFromTemplate(buildTrayMenu(model, actions)));
 	}
@@ -546,8 +562,35 @@ async function main(): Promise<void> {
 
 	// ── the companion's lifecycle ────────────────────────────────────────────
 
+	/** Ask the omp this app starts the companion with which build it is (`omp companion --help`). */
+	async function readOmp(): Promise<void> {
+		const resolved = await resolveNow();
+		if (!resolved.ok) return;
+		const { omp } = resolved.command;
+		if (omp === null) {
+			ompInfo = { kind: "checkout" };
+			rebuildMenus();
+			return;
+		}
+		const label = await readOmpBuild(omp, {
+			...(baseEnv() as Record<string, string>),
+			PATH: searchDirs(home, process.env.PATH, platform).join(path.delimiter),
+		});
+		ompInfo = label === null ? { kind: "unreadable" } : { kind: "build", label };
+		rebuildMenus();
+	}
+
+	let lastCompanionKind: CompanionStatus["kind"] | null = null;
 	supervisor.onStatus(status => {
+		const was = lastCompanionKind;
+		lastCompanionKind = status.kind;
 		if (status.kind === "attached" || status.kind === "running") {
+			// Only when the companion came up: resolving runs `omp companion --help`.
+			if (was !== status.kind) {
+				void readOmp().catch(err =>
+					log(`reading the omp build failed: ${err instanceof Error ? err.message : String(err)}`),
+				);
+			}
 			unavailableShown = null;
 			loadApp(`http://127.0.0.1:${status.endpoint.port}`);
 		} else if (loadedOrigin === null) {
@@ -694,6 +737,12 @@ async function main(): Promise<void> {
 		if (updateStatus.kind === "checking" || updateStatus.kind === "downloading" || updateStatus.kind === "ready")
 			return;
 		const blocker = updateBlocker();
+		// A release build that cannot replace itself here (Linux, a bundle in a folder it cannot write) is still told
+		// that a newer release exists: the installer updates it.
+		if (blocker.reason !== null && app.isPackaged && build.tag !== null) {
+			await checkForInstaller(manual);
+			return;
+		}
 		if (blocker.reason !== null) {
 			setUpdate({ kind: "unsupported", reason: blocker.reason });
 			if (manual)
@@ -760,6 +809,54 @@ async function main(): Promise<void> {
 			setUpdate({ kind: "failed", message });
 			if (manual) dialog.showErrorBox("Could not update", message);
 		}
+	}
+
+	/** Look for a newer release on a build that is updated with the installer, and say so in the menu. */
+	async function checkForInstaller(manual: boolean): Promise<void> {
+		setUpdate({ kind: "checking" });
+		try {
+			const tag = await fetchNewerTag({ repo: build.repo, current: build.tag, fetch });
+			if (tag === undefined) {
+				setUpdate({ kind: "current" });
+				if (manual)
+					await dialog.showMessageBox({
+						type: "info",
+						message: `${APP_NAME} is up to date`,
+						detail: build.tag ?? "",
+						buttons: ["OK"],
+					});
+				return;
+			}
+			log(`release ${tag} is available; this build is updated with the installer`);
+			setUpdate({ kind: "available", tag });
+			if (manual) await showInstaller();
+			else if (announcedTag !== tag) {
+				announcedTag = tag;
+				notify(`${APP_NAME} ${tag} is available`, "Choose Update in the menu for how to install it.");
+			}
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			log(`update check failed: ${message}`);
+			setUpdate({ kind: "failed", message });
+			if (manual) dialog.showErrorBox("Could not check for updates", message);
+		}
+	}
+
+	/** Tell how to install the release the menu offers: the installer's command, to copy, and the release page. */
+	async function showInstaller(): Promise<void> {
+		if (updateStatus.kind !== "available") return;
+		const { tag } = updateStatus;
+		const command = installCommand(build.repo);
+		const answer = await dialog.showMessageBox({
+			type: "info",
+			message: `${tag} is available`,
+			detail: `This app is updated with the installer, which also updates omp. Run this in a terminal:\n\n${command}\n\nSessions that are running keep running on their old version until you restart them.`,
+			buttons: ["Copy Command", "Open Release Page", "Close"],
+			defaultId: 0,
+			cancelId: 2,
+		});
+		if (answer.response === 0) clipboard.writeText(command);
+		else if (answer.response === 1) void shell.openExternal(`https://github.com/${build.repo}/releases/tag/${tag}`);
 	}
 
 	/** Swap the staged update in after this process exits (the script waits for it). */

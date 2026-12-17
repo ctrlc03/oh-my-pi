@@ -30,7 +30,7 @@ const TURNS = 160;
 const PROMPT = "q".repeat(2 * 1024);
 const REPLY = "a".repeat(8 * 1024);
 
-/** 160 turns of a 2 KiB prompt and an 8 KiB reply: ~1.6 MiB, past the welcome budget, several turns per history page. */
+/** 160 turns of a 2 KiB prompt and an 8 KiB reply: ~1.6 MiB, several times the welcome budget, several turns per history page. */
 const entries: SessionEntry[] = [];
 for (let turn = 0; turn < TURNS; turn++) {
 	entries.push({

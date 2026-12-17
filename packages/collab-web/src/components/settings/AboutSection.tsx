@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { APP_BUILD } from "../../lib/pwa";
 import { servedByLabel } from "../../lib/relay-route";
 import { DiagnosticsPanel } from "../shell/DiagnosticsPanel";
+import { HealthNote } from "../shell/HealthNote";
+import { UpdateNote } from "../shell/UpdateNote";
 import type { SettingsEnv } from "./env";
 import { ComputerGate, SettingsGroup } from "./SettingsRows";
 
@@ -25,7 +27,21 @@ export function AboutSection({ env }: { env: SettingsEnv }): ReactNode {
 			{computers.map(computer => (
 				<SettingsGroup key={computer.id} title={many ? computer.name : (computer.snap.machine ?? "Your computer")}>
 					<ComputerGate computer={computer} named={many}>
-						{client => <DiagnosticsPanel client={client} computerName={many ? computer.name : undefined} />}
+						{client => (
+							<>
+								<HealthNote items={computer.snap.health} />
+								<UpdateNote
+									client={client}
+									release={computer.snap.release}
+									computerName={many ? computer.name : undefined}
+								/>
+								<DiagnosticsPanel
+									client={client}
+									computerName={many ? computer.name : undefined}
+									release={computer.snap.release}
+								/>
+							</>
+						)}
 					</ComputerGate>
 				</SettingsGroup>
 			))}

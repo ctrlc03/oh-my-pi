@@ -74,6 +74,7 @@ import { subscribeDraft } from "./lib/draft-bus";
 import { openDiagramFile, openSketch } from "./lib/diagram-store";
 import { diagramFileKind } from "./lib/diagrams";
 import { useSessionImages } from "./lib/use-session-images";
+import { useSessionPages } from "./lib/use-session-pages";
 import { adjacentRoom, IS_MAC, type ShortcutId, shortcutFires } from "./lib/shortcuts";
 import { ESCAPE_OWNERS, escapeLeavesFocus, setFocusMode, toggleFocusMode, useFocusMode } from "./lib/focus-mode";
 import { matchesMedia, useUiZoom } from "./lib/zoom";
@@ -122,6 +123,7 @@ import { ComputerActionsContext, useForgetFreshComputers, type ComputerActions }
 import { PersonalContext, usePersonalProvider } from "./lib/use-personal";
 import { useHostRecovery } from "./lib/use-host-recovery";
 import { useGuestSnapshot } from "./lib/use-guest";
+import { usePrefetchSessions } from "./lib/use-prefetch-sessions";
 import { DEVICE_ORG } from "./lib/org-storage";
 import { deleteOffered, isDeletableSession } from "./lib/session-delete";
 import { learnSessionIds } from "./lib/session-org";
@@ -428,6 +430,7 @@ export function App(): ReactNode {
 	// Back from the background, network back, going to the background: see `useClientWake`.
 	useClientWake(client);
 	const beside = useBesideSession(client ? link : null, computers, displayName, setRooms);
+	usePrefetchSessions(client, [link, beside.pane?.link ?? null]);
 	// The pet's view of every computer's sessions on the home screen.
 	const allHosts = useMemo<readonly CompanionHost[]>(
 		() => computers.flatMap(computer => computer.snap.hosts),
@@ -832,11 +835,22 @@ function Session({
 		},
 		[agentIds],
 	);
+	// Chips for `agent://<id>` in a reply read the agent's live status from the snapshot.
+	const agentState = useCallback(
+		(id: string) => {
+			const agent = snap.agents.find(a => a.id === id);
+			return agent && { name: agent.displayName, status: agent.status };
+		},
+		[snap.agents],
+	);
 	const readImage = useSessionImages(companionClient, hostId);
+	const readPage = useSessionPages(companionClient, hostId);
 	const toolHost = useMemo<ToolRenderHost>(
 		() => ({
 			hasAgent,
 			openAgent,
+			agentState,
+			readPage,
 			openFile: hostId !== null ? (path, line) => openFile(path, line) : undefined,
 			readImage,
 			// Tool cards name paths as the agent wrote them: relative ones are relative to the session's folder.
@@ -847,7 +861,7 @@ function Session({
 						})
 				: undefined,
 		}),
-		[hasAgent, openAgent, hostId, canCodemap, cwd, openFile, readImage],
+		[hasAgent, openAgent, agentState, readPage, hostId, canCodemap, cwd, openFile, readImage],
 	);
 
 	// The live name first: the header carries the session file's title as of joining, so a rename would not show.
@@ -1753,6 +1767,7 @@ function Session({
 				phase={snap.phase === "ended" && !ended ? "reconnecting" : snap.phase}
 				endedReason={snap.endedReason}
 				loading={snap.loading}
+				hasEntries={snap.entries.length > 0}
 				onRejoin={onRejoin}
 				onNewLink={onLeave}
 			/>

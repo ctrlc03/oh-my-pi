@@ -11,12 +11,21 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { expectedSha256, selectUpdate, type UpdateOffer } from "./release";
+import { expectedSha256, selectNewerTag, selectUpdate, type UpdateOffer } from "./release";
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 const LISTING_TIMEOUT_MS = 30_000;
 const CHECKSUMS_LIMIT = 256 * 1024;
+
+async function listReleases(repo: string, fetchImpl: Fetch): Promise<unknown> {
+	const response = await fetchImpl(`https://api.github.com/repos/${repo}/releases?per_page=30`, {
+		headers: { Accept: "application/vnd.github+json", "User-Agent": "omp-collab-desktop" },
+		signal: AbortSignal.timeout(LISTING_TIMEOUT_MS),
+	});
+	if (!response.ok) throw new Error(`GitHub answered ${response.status} listing the releases`);
+	return await response.json();
+}
 
 /** The newest release newer than `current` that carries this platform's app, or undefined. */
 export async function fetchOffer(input: {
@@ -26,12 +35,16 @@ export async function fetchOffer(input: {
 	arch: string;
 	fetch: Fetch;
 }): Promise<UpdateOffer | undefined> {
-	const response = await input.fetch(`https://api.github.com/repos/${input.repo}/releases?per_page=30`, {
-		headers: { Accept: "application/vnd.github+json", "User-Agent": "omp-collab-desktop" },
-		signal: AbortSignal.timeout(LISTING_TIMEOUT_MS),
-	});
-	if (!response.ok) throw new Error(`GitHub answered ${response.status} listing the releases`);
-	return selectUpdate(await response.json(), input);
+	return selectUpdate(await listReleases(input.repo, input.fetch), input);
+}
+
+/** The tag of the newest release newer than `current`, for a platform that installs updates with the installer; or undefined. */
+export async function fetchNewerTag(input: {
+	repo: string;
+	current: string | null;
+	fetch: Fetch;
+}): Promise<string | undefined> {
+	return selectNewerTag(await listReleases(input.repo, input.fetch), input.current);
 }
 
 export interface DownloadResult {

@@ -59,6 +59,10 @@ export async function buildExportViewer(options: ExportViewerBuildOptions = {}):
 					build.onResolve({ filter: /^\.\/rich-blocks$/ }, () => ({
 						path: path.join(collabDir, "src/export-rich-blocks.ts"),
 					}));
+					// Charts under tables use the terminal's planner, too large for the pinned viewer.
+					build.onResolve({ filter: /^\.\/table-chart$/ }, () => ({
+						path: path.join(collabDir, "src/export-table-chart.ts"),
+					}));
 				},
 			},
 		],

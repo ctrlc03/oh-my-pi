@@ -8,6 +8,7 @@ import type { CompanionStatus } from "./companion-supervisor";
 import type { ReportedSession } from "../shared/bridge";
 import type { Settings } from "./settings";
 import { type UpdateStatus, updateMenuItem } from "./update-status";
+import { type OmpInfo, ompLine } from "./version-text";
 
 export interface MenuModel {
 	platform: NodeJS.Platform;
@@ -20,6 +21,10 @@ export interface MenuModel {
 	/** A launchd or systemd companion service is installed and the app could take its place. */
 	serviceInstalled: boolean;
 	update: UpdateStatus;
+	/** The line that names this app's build (see `versionLine`): its release tag, or a development build. */
+	version: string;
+	/** The omp the app starts the companion with, once it has asked it. */
+	omp: OmpInfo;
 	windowVisible: boolean;
 	waiting: readonly ReportedSession[];
 	/** The accelerator text of the global shortcut, for the menu label. */
@@ -31,6 +36,7 @@ export interface MenuActions {
 	openSession(computerId: string, instanceId: string): void;
 	checkForUpdates(): void;
 	restartToUpdate(): void;
+	showInstaller(): void;
 	restartCompanion(): void;
 	openCompanionLog(): void;
 	pairAgain(): void;
@@ -49,8 +55,21 @@ function updateItems(model: MenuModel, actions: MenuActions): MenuItemConstructo
 		{
 			label: item.label,
 			enabled: item.enabled,
-			click: () => (item.action === "restart" ? actions.restartToUpdate() : actions.checkForUpdates()),
+			click: () =>
+				item.action === "restart"
+					? actions.restartToUpdate()
+					: item.action === "installer"
+						? actions.showInstaller()
+						: actions.checkForUpdates(),
 		},
+	];
+}
+
+/** The versions this app runs, as disabled lines: its own build and the omp it starts the companion with. */
+function versionItems(model: MenuModel): MenuItemConstructorOptions[] {
+	return [
+		{ label: model.version, enabled: false },
+		{ label: ompLine(model.omp), enabled: false },
 	];
 }
 
@@ -104,6 +123,7 @@ function preferenceItems(model: MenuModel, actions: MenuActions): MenuItemConstr
 function companionMenu(model: MenuModel, actions: MenuActions): MenuItemConstructorOptions {
 	const submenu: MenuItemConstructorOptions[] = [
 		{ label: companionLine(model.companion), enabled: false },
+		{ label: ompLine(model.omp), enabled: false },
 		{ type: "separator" },
 		{ label: "Restart Companion", click: actions.restartCompanion },
 		{ label: "Show Companion Log", click: actions.openCompanionLog },
@@ -159,6 +179,7 @@ export function buildAppMenu(model: MenuModel, actions: MenuActions): MenuItemCo
 		label: model.appName,
 		submenu: [
 			{ role: "about" },
+			{ label: model.version, enabled: false },
 			...updateItems(model, actions),
 			{ type: "separator" },
 			...preferenceItems(model, actions),
@@ -175,6 +196,7 @@ export function buildAppMenu(model: MenuModel, actions: MenuActions): MenuItemCo
 	const file: MenuItemConstructorOptions = {
 		label: "File",
 		submenu: [
+			{ label: model.version, enabled: false },
 			...updateItems(model, actions),
 			...preferenceItems(model, actions),
 			{ type: "separator" },
@@ -218,6 +240,7 @@ export function buildTrayMenu(model: MenuModel, actions: MenuActions): MenuItemC
 		{ label: model.windowVisible ? `Hide ${model.appName}` : `Show ${model.appName}`, click: actions.toggleWindow },
 		{ type: "separator" },
 		{ label: companionLine(model.companion), enabled: false },
+		...versionItems(model),
 		...updateItems(model, actions),
 		{ type: "separator" },
 		{ label: `Quit ${model.appName}`, click: actions.quit },

@@ -97,7 +97,9 @@ export function isCompressible(rel: string): boolean {
 /**
  * The Content-Security-Policy for a build. Pages sets none, so this is the narrowest policy the app runs under rather
  * than a copy of one: scripts are the app's own files plus the inline ones in `index.html` (by hash); relays are
- * reached over `ws:`/`wss:` (the public relay is any host the user configured, a local one is loopback); the pet
+ * reached over `ws:`/`wss:` (the public relay is any host the user configured, a local one is loopback, a home network
+ * one is a private address, which a policy cannot name as a range, so `ws:` is allowed whole: `wss:` already reaches
+ * any host, so this adds no place for data to go that was not open); the pet
  * gallery is the only other host the app contacts. Excalidraw lists its CDN (esm.sh) after the app's own copy as the
  * second source of every font it registers, and the browser reports a source the policy blocks even when it never loads
  * it, so fonts alone may come from there.
@@ -114,10 +116,13 @@ export function contentSecurityPolicy(indexHtml: string): string {
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob: https://assets.petdex.dev",
 		"font-src 'self' data: https://esm.sh",
-		"connect-src 'self' ws://127.0.0.1:* ws://localhost:* wss: https://petdex.dev",
+		"connect-src 'self' ws: wss: https://petdex.dev",
 		"worker-src 'self' blob:",
 		"manifest-src 'self'",
 		"media-src 'self' blob: data:",
+		// Pages a reply embeds (`<iframe src="https://…">`) show as sandboxed previews (no `allow-same-origin`, so they
+		// never reach the app's keys). Web pages only: no `data:` or `blob:` documents; this app forbids its own framing.
+		"frame-src https: http:",
 		"object-src 'none'",
 		"base-uri 'none'",
 		"form-action 'none'",

@@ -1,8 +1,8 @@
 /**
  * omp's rich Markdown for the transcript: the blocks the system prompt asks replies to use (`:::note`, `:::details`,
  * `:::tabs`/`tab`, `:::columns`/`column`, `:::cards`/`card`, `:::steps`, `:::stats`, `:::tree`, `> [!KIND]` alerts and
- * HTML `<details>` folds), inline `[INFERENCE]` tags, `path:line` file chips, and `<img>` / `<iframe>` embeds alone on
- * a line. Blocks are lexed by the terminal's own extensions (`@oh-my-pi/pi-tui/text/markdown/directives`), so both
+ * HTML `<details>` folds), inline `[INFERENCE]` tags, `path:line` file chips, live `agent://<id>` / `proc://<id>`
+ * chips, and `<img>` / `<iframe>` embeds alone on a line. Blocks are lexed by the terminal's own extensions (`@oh-my-pi/pi-tui/text/markdown/directives`), so both
  * surfaces read a reply the same way; this file only draws their tokens as HTML for `Markdown.tsx`.
  */
 
@@ -261,6 +261,7 @@ export function richMarkdownExtensions(
 		detailsExtension,
 		inlineTagExtension,
 		locationExtension,
+		fleetRefExtension,
 		embedExtension,
 		{
 			name: "embed",
@@ -287,6 +288,16 @@ export function richMarkdownExtensions(
 			},
 		},
 		{
+			name: "fleet-ref",
+			renderer(token: Tokens.Generic): string {
+				const { scheme, id } = token as unknown as FleetRefToken;
+				const name = escapeHtml(id);
+				// What the session knows of the agent is written in by `MarkdownBody` (`live-chips.ts`): the markup is only
+				// the reference, so a status change never touches the Markdown.
+				return `<button type="button" class="tr-chip" data-fleet="${scheme}" data-fleet-id="${name}" data-state="unknown" disabled><span class="tr-chip-dot"></span>${name}</button>`;
+			},
+		},
+		{
 			name: "location",
 			renderer(token: Tokens.Generic): string {
 				const location = token as unknown as LocationToken;
@@ -296,6 +307,52 @@ export function richMarkdownExtensions(
 		},
 	];
 }
+
+/** `agent://<id>` or `proc://<id>` in prose, as an inline token. */
+export interface FleetRefToken {
+	readonly type: "fleet-ref";
+	readonly raw: string;
+	readonly scheme: "agent" | "proc";
+	readonly id: string;
+}
+
+/** `agent://<id>` or `proc://<id>`, the scheme and id captured. */
+const FLEET_REFERENCE = String.raw`(agent|proc):\/\/([\w-]+(?:\.[\w-]+)*)`;
+/**
+ * A standalone reference in prose, as the terminal reads it: not inside a word, path or longer URL, and not a resource
+ * under the item (`agent://<id>/output`). A trailing `.` ends the sentence, not the id.
+ */
+const FLEET_SCAN = new RegExp(String.raw`(?<![\w./:-])${FLEET_REFERENCE}(?![\w/-]|\.[\w-])`, "g");
+const FLEET_BARE = new RegExp(String.raw`^${FLEET_REFERENCE}(?![\w/-]|\.[\w-])`);
+/** An inline code span holding just a reference is a chip too, backticks and all. */
+const FLEET_CODE = new RegExp(`^(\`+) ?${FLEET_REFERENCE} ?\\1(?!\`)`);
+/** Characters that make a reference part of a longer word or path when they come right before it. */
+const FLEET_LEFT = /[\w./:-]/;
+
+/**
+ * `agent://<id>` / `proc://<id>` references, which omp's system prompt asks replies to write for subagents and
+ * background jobs: a chip the page fills with the agent's live status. Links and other code stay as written.
+ */
+const fleetRefExtension: TokenizerAndRendererExtension = {
+	name: "omp-fleet-ref",
+	level: "inline",
+	startFrom(src, from) {
+		FLEET_SCAN.lastIndex = from;
+		return FLEET_SCAN.exec(src)?.index;
+	},
+	tokenizer(src, tokens) {
+		if (src[0] === "`") {
+			const span = FLEET_CODE.exec(src);
+			return span ? ({ type: "fleet-ref", raw: span[0], scheme: span[2], id: span[3] } as FleetRefToken) : undefined;
+		}
+		const previous = tokens.at(-1)?.raw?.at(-1);
+		if (previous !== undefined && FLEET_LEFT.test(previous)) return undefined;
+		const match = FLEET_BARE.exec(src);
+		return match
+			? ({ type: "fleet-ref", raw: match[0], scheme: match[1], id: match[2] } as FleetRefToken)
+			: undefined;
+	},
+};
 
 /** An HTML embed alone on its line: `<img src alt width height>` or `<iframe src title>`. */
 export interface Embed {
@@ -379,10 +436,30 @@ const embedExtension: TokenizerAndRendererExtension = {
 /** Raster or vector image data a page may show (`data:image/png;base64,…`); scripts in an SVG never run in an `<img>`. */
 const DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|svg\+xml)[;,]/i;
 
+/** Height of a live page preview when the embed gives none. */
+const DEFAULT_FRAME_HEIGHT = "360px";
+
+/** Units a preview's height may be written in; a share of a container with no height of its own (`%`, `vw`) is none. */
+const FRAME_HEIGHT = /^\d+(?:\.\d+)?(?:px|em|ch|vh)$/;
+
+/**
+ * What a page preview may do. Never `allow-same-origin`: without it the page gets an opaque origin of its own, so
+ * whatever it runs cannot read the app's storage (the room keys), cookies or DOM. No `allow-top-navigation` and no
+ * `allow-popups-to-escape-sandbox` either, so it can neither replace the app nor open a window that can.
+ */
+export const FRAME_SANDBOX = "allow-scripts allow-forms allow-popups";
+
+/** Whether `path` names an HTML file (query and fragment aside), which a preview may show. */
+function isHtmlPath(path: string): boolean {
+	return /\.html?$/i.test(path.replace(/[?#].*$/, ""));
+}
+
 /**
  * The markup of an embed: an image from the web or a `data:` URL as it is; a file of the session (a path with no
- * scheme) as `data-md-src` for the transcript to read through the companion; a page as a link to open, never a live
- * frame (the app does not run other pages inside itself); a local page as a file link. Null when `src` is none of these.
+ * scheme) as `data-md-src` for the transcript to read through the companion; a web page as a live, sandboxed preview
+ * (`FRAME_SANDBOX`) under a link that opens it in its own tab; a local HTML file as a link card that the transcript
+ * turns into a sandboxed `srcdoc` preview once it has read the file (`data-md-page`), staying the link when it cannot;
+ * any other local file as a file link. Null when `src` is none of these.
  */
 export function embedHtml(embed: Embed, isFile: (href: string) => boolean): string | null {
 	const label = escapeHtml(embed.label);
@@ -399,9 +476,20 @@ export function embedHtml(embed: Embed, isFile: (href: string) => boolean): stri
 		return null;
 	}
 	const name = label || escapeHtml(embed.src);
-	if (http)
-		return `<p class="tr-embed"><a class="tr-embed-page" href="${escapeHtml(embed.src)}" target="_blank" rel="noopener">${name}</a></p>\n`;
-	if (isFile(embed.src))
-		return `<p class="tr-embed"><a href="#" class="tr-file-link tr-embed-page" data-md-file="${escapeHtml(embed.src)}">${name}</a></p>\n`;
+	if (http) {
+		const frameStyle = [
+			embed.width && `width:${embed.width}`,
+			`height:${embed.height && FRAME_HEIGHT.test(embed.height) ? embed.height : DEFAULT_FRAME_HEIGHT}`,
+		]
+			.filter(Boolean)
+			.join(";");
+		return `<div class="tr-embed tr-frame"><a class="tr-embed-page" href="${escapeHtml(embed.src)}" target="_blank" rel="noopener noreferrer">${name}</a><iframe src="${escapeHtml(embed.src)}" title="${name}" sandbox="${FRAME_SANDBOX}" referrerpolicy="no-referrer" loading="lazy" style="${frameStyle}"></iframe></div>\n`;
+	}
+	if (isFile(embed.src)) {
+		const page = isHtmlPath(embed.src)
+			? ` data-md-page="${escapeHtml(embed.src)}" data-md-width="${embed.width ?? ""}" data-md-height="${embed.height && FRAME_HEIGHT.test(embed.height) ? embed.height : DEFAULT_FRAME_HEIGHT}"`
+			: "";
+		return `<p class="tr-embed"><a href="#" class="tr-file-link tr-embed-page" data-md-file="${escapeHtml(embed.src)}"${page}>${name}</a></p>\n`;
+	}
 	return null;
 }

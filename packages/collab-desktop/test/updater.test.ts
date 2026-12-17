@@ -7,6 +7,7 @@ import type { UpdateOffer } from "../src/main/release";
 import {
 	downloadVerified,
 	type Fetch,
+	fetchNewerTag,
 	fetchOffer,
 	type Run,
 	shellQuote,
@@ -161,6 +162,26 @@ describe("fetchOffer", () => {
 		await expect(
 			fetchOffer({ repo: "o/r", current: null, platform: "darwin", arch: "arm64", fetch }),
 		).rejects.toThrow("403");
+	});
+});
+
+describe("fetchNewerTag", () => {
+	it("lists the repository's releases and names the newer tag", async () => {
+		const urls: string[] = [];
+		const fetch: Fetch = async url => {
+			urls.push(url);
+			return Response.json([
+				{ tag_name: "collab-v2.0.0-2", draft: false, prerelease: false, assets: [] },
+				{ tag_name: "collab-v2.0.0-10", draft: false, prerelease: false, assets: [] },
+			]);
+		};
+		expect(await fetchNewerTag({ repo: "o/r", current: "collab-v2.0.0-2", fetch })).toBe("collab-v2.0.0-10");
+		expect(urls).toEqual(["https://api.github.com/repos/o/r/releases?per_page=30"]);
+	});
+
+	it("fails on an HTTP error", async () => {
+		const fetch: Fetch = async () => new Response("", { status: 403 });
+		await expect(fetchNewerTag({ repo: "o/r", current: null, fetch })).rejects.toThrow("403");
 	});
 });
 

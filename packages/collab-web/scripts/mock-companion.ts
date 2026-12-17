@@ -6,7 +6,7 @@
  *
  *   bun scripts/mock-companion.ts [--port 7468] [--web http://localhost:3000/] [--dir /tmp/mock-companion] [--session-link <room link>]
  *                                 [--machine <name>] [--hosts 1,2,3] [--session-id <id>]
- *                                 [--personal fresh|enabled] [--personal-login ready|missing] [--personal-chat-tree on|off] [--stakes on|off] [--stakes-on 7,9] [--private on|off] [--private-on 8,9] [--disk on|off] [--accounts on|off] [--hibernate on|off] [--vm on|off] [--vm-github ready|missing] [--delete on|off] [--terminal on|off]
+ *                                 [--personal fresh|enabled] [--personal-login ready|missing] [--personal-chat-tree on|off] [--stakes on|off] [--stakes-on 7,9] [--private on|off] [--private-on 8,9] [--home-network on|off] [--disk on|off] [--health on|off] [--update on|off] [--accounts on|off] [--hibernate on|off] [--vm on|off] [--vm-github ready|missing] [--delete on|off] [--terminal on|off]
  *
  * `--machine` names the computer and gives its sessions ids of their own (the way two real computers never share a session id,
  * though their processes may share an instance id: `inst-1` here and there); `--hosts` lists only those fixture sessions
@@ -476,6 +476,18 @@ const accountsFlag = flag("--accounts", "on");
 if (accountsFlag !== "on" && accountsFlag !== "off") throw new Error("--accounts takes on or off");
 const accounts = accountsFlag === "on" ? await createMockAccounts({ dir }) : undefined;
 
+/**
+ * Computer health and the one-tap update (see ./companion-health, ./companion-release): `--health on` reports a missing tmux and an omp build
+ * other than the companion's on the computer's card; `--update on` offers `collab-v19.7.0-10` over the running `collab-v19.7.0-2`, and
+ * `self-update` pretends to install it (two seconds, then the computer runs the new build). Both off by default: a companion that predates them.
+ */
+const healthFlag = flag("--health", "off");
+const updateFlag = flag("--update", "off");
+if ((healthFlag !== "on" && healthFlag !== "off") || (updateFlag !== "on" && updateFlag !== "off"))
+	throw new Error("--health and --update take on or off");
+let mockUpdating = false;
+let mockUpdated = false;
+
 /** The disk guard (./mock-disk): a computer short on space with canned worktrees to clean. `--disk off` is a companion that predates it: nothing advertised or answered. */
 const diskFlag = flag("--disk", "on");
 if (diskFlag !== "on" && diskFlag !== "off") throw new Error("--disk takes on or off");
@@ -574,6 +586,15 @@ const vm =
 					formatPairingUrl(webUrl, roomLink, encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)))),
 			})
 		: undefined;
+
+/**
+ * Home network connections: `--home-network off` is a companion that predates them (no switch in Settings → Computers). The
+ * setting lives in memory (off at start, as the real companion's default); while on it reports two fake private addresses.
+ */
+const homeNetworkFlag = flag("--home-network", "on");
+if (homeNetworkFlag !== "on" && homeNetworkFlag !== "off") throw new Error("--home-network takes on or off");
+let homeNetworkOn = false;
+const MOCK_HOME_ENDPOINTS = ["ws://192.168.1.20:7468", "ws://10.0.0.5:7468"];
 
 /**
  * Interactive terminals: the companion's real PTY code (./companion-terminal) running a shell on this machine. `--terminal off`
@@ -760,9 +781,40 @@ function hostsFrame(): CompanionReply {
 		...stakes.capabilities,
 		...accounts?.capabilities,
 		...disk?.hostsFields(),
+		...(healthFlag === "on"
+			? {
+					health: [
+						{
+							id: "tmux",
+							level: "error" as const,
+							message: "tmux is not installed, so sessions cannot be started from the app.",
+							fix: "Install tmux (brew install tmux, apt install tmux) and the companion picks it up.",
+						},
+						{
+							id: "omp-build",
+							level: "warning" as const,
+							message:
+								"Sessions start with omp collab-v19.7.0-10, which is newer than this companion (collab-v19.7.0-2). The companion was not restarted after an update.",
+							fix: "Restart the companion so it runs the installed build.",
+						},
+					],
+				}
+			: {}),
+		...(updateFlag === "on"
+			? {
+					release: {
+						current: mockUpdated ? "collab-v19.7.0-10" : "collab-v19.7.0-2",
+						latest: "collab-v19.7.0-10",
+						updateAvailable: !mockUpdated,
+						canUpdate: true,
+						...(mockUpdating ? { updating: true } : {}),
+					},
+				}
+			: {}),
 		...hibernate?.hostsFields(),
 		...vm?.hostsFields(),
 		canTerminal: terminals !== undefined,
+		...(homeNetworkFlag === "on" ? { canHomeNetwork: true } : {}),
 		...personal?.capabilities(),
 		canGithub: true,
 		idle: sessionCards.markRows(stakes.decorate(idle)),
@@ -803,7 +855,37 @@ socket.onFrame = (frame, fromPeer) => {
 	}
 	if (!("reqId" in frame)) return;
 	if (frame.t === "ping") socket.send({ t: "ok", reqId: frame.reqId }, fromPeer);
-	else if (hibernate?.handles(frame))
+	else if (frame.t === "home-network" && homeNetworkFlag === "on") {
+		if (frame.enabled !== undefined) homeNetworkOn = frame.enabled;
+		socket.send(
+			{
+				t: "home-network",
+				reqId: frame.reqId,
+				enabled: homeNetworkOn,
+				endpoints: homeNetworkOn ? MOCK_HOME_ENDPOINTS : [],
+			},
+			fromPeer,
+		);
+	} else if (frame.t === "self-update" && updateFlag === "on") {
+		if (mockUpdating || mockUpdated) {
+			socket.send(
+				{ t: "error", reqId: frame.reqId, message: "An update is already running on this computer." },
+				fromPeer,
+			);
+			return;
+		}
+		mockUpdating = true;
+		broadcast();
+		setTimeout(() => {
+			mockUpdating = false;
+			mockUpdated = true;
+			socket.send(
+				{ t: "self-update", reqId: frame.reqId, output: "Installed collab-v19.7.0-10 (mock).", restarting: true },
+				fromPeer,
+			);
+			broadcast();
+		}, 2_000);
+	} else if (hibernate?.handles(frame))
 		void hibernate.answer(frame).then(
 			reply => socket.send(reply, fromPeer),
 			(err: unknown) =>

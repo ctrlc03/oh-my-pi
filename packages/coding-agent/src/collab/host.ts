@@ -296,12 +296,14 @@ const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
 /**
  * Most serialized bytes of the newest entries a welcome carries toward a guest
  * that pages history (`hello.pagedHistory`). A longer active path is cut to its
- * newest turns inside this budget and the rest is served by `fetch-history`.
- * About 250 KB compressed, which the relay's slow end (25 KB/s) delivers in about
- * 10 s; 8 MB (about 2 MB on the wire) took 10 s at best and stalled past the
- * guest's join timeouts at worst.
+ * newest turns inside this budget and the rest is served by `fetch-history`
+ * (_Load earlier_). A cold join of a long session through the public relay
+ * took about 8 s for 1 MiB (~150 KB/s), so the tail is 256 KiB: a screenful of
+ * recent turns arrives in a couple of seconds and older turns page in on demand.
+ * 8 MB (about 2 MB on the wire) took 10 s at best and stalled past the guest's
+ * join timeouts at worst.
  */
-export const WELCOME_TAIL_BYTES = 1024 * 1024;
+export const WELCOME_TAIL_BYTES = 256 * 1024;
 /** Soft byte cap per `history` reply: one frame, no larger than a snapshot chunk. */
 const HISTORY_PAGE_BYTES = SNAPSHOT_CHUNK_BYTES;
 

@@ -6,7 +6,8 @@ import { AddComputer } from "../shell/AddComputer";
 import { FreshVmBadge } from "../shell/FreshVmBadge";
 import { VmSettings } from "../shell/VmSettings";
 import type { SettingsEnv } from "./env";
-import { ComputerGate, SettingsGroup } from "./SettingsRows";
+import { HomeNetworkSettings } from "./HomeNetworkSettings";
+import { ComputerGate, SettingsGroup, Where } from "./SettingsRows";
 
 /** Why a computer is not usable right now, or null while it is connected. */
 function reasonOf(computer: ComputerHandle): string | null {
@@ -124,6 +125,24 @@ export function ComputersSection({ env }: { env: SettingsEnv }): ReactNode {
 									client={client}
 									computerName={computers.length > 1 ? computer.name : undefined}
 									onPair={onPair}
+								/>
+							)}
+						</ComputerGate>
+					</SettingsGroup>
+				))}
+			{computers
+				.filter(computer => computer.snap.canHomeNetwork)
+				.map(computer => (
+					<SettingsGroup
+						key={computer.id}
+						title={computers.length > 1 ? `Home network on ${computer.name}` : "Home network"}
+						where={<Where machine={computer.name} />}
+					>
+						<ComputerGate computer={computer} named={computers.length > 1}>
+							{client => (
+								<HomeNetworkSettings
+									client={client}
+									computerName={computers.length > 1 ? computer.name : undefined}
 								/>
 							)}
 						</ComputerGate>

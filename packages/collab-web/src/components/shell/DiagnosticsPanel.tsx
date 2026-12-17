@@ -1,10 +1,17 @@
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
-import type { CompanionClient, CompanionDiag, CompanionPower, MaintainAction } from "../../lib/companion";
+import type {
+	CompanionClient,
+	CompanionDiag,
+	CompanionPower,
+	CompanionRelease,
+	MaintainAction,
+} from "../../lib/companion";
 import { type DiagEvent, getEvents, mergeEvents, subscribeEvents } from "../../lib/diag-log";
 import { fmtDuration } from "../../lib/format";
 import { useRequest } from "../../lib/use-request";
+import { tagLabel } from "./UpdateNote";
 import "./stats.css";
 import "./diagnostics.css";
 
@@ -30,6 +37,8 @@ export interface DiagnosticsPanelProps {
 	client: CompanionClient;
 	/** The computer's name, given when several are paired so the text can say which one; undefined: "your computer". */
 	computerName?: string;
+	/** What the computer's hosts frame says about its omp release, for the "Latest release" row. */
+	release?: CompanionRelease | null;
 }
 
 interface Reading {
@@ -55,7 +64,7 @@ function Row({ label, children }: { label: string; children: ReactNode }): React
 }
 
 /** Connection health between this app, the companion on the computer, and the sessions it joins, plus computer maintenance. */
-export function DiagnosticsPanel({ client, computerName }: DiagnosticsPanelProps): ReactNode {
+export function DiagnosticsPanel({ client, computerName, release }: DiagnosticsPanelProps): ReactNode {
 	const yours = computerName ?? "your computer";
 	const load = useCallback(async (): Promise<Reading> => {
 		const rttMs = await client.measureRtt();
@@ -136,6 +145,12 @@ export function DiagnosticsPanel({ client, computerName }: DiagnosticsPanelProps
 								{reading.diag.dirty && <span className="sh-chip">modified</span>}
 							</Row>
 							<Row label="Omp">{reading.diag.omp ?? "not answering"}</Row>
+							{release?.latest != null && (
+								<Row label="Latest release">
+									{tagLabel(release.latest)}
+									{release.updateAvailable ? " · newer than this companion" : " · this companion is current"}
+								</Row>
+							)}
 							<Row label="Uptime">{fmtDuration(reading.diag.uptimeMs)}</Row>
 							<Row label="Started by">{reading.diag.managed === "manual" ? "hand" : reading.diag.managed}</Row>
 							<Row label="Keep awake">{reading.diag.keepAwake ? "held" : "not held"}</Row>

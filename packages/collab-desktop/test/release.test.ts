@@ -8,6 +8,7 @@ import {
 	parseBuildInfo,
 	parseChecksums,
 	parseTag,
+	selectNewerTag,
 	selectUpdate,
 } from "../src/main/release";
 
@@ -68,6 +69,37 @@ describe("tags", () => {
 		expect(isNewer("collab-v18.10.4-1", null)).toBe(true);
 		expect(isNewer("collab-v18.10.4-1", "dev")).toBe(true);
 		expect(isNewer("nightly", "collab-v1.0.0-1")).toBe(false);
+	});
+});
+
+describe("selectNewerTag", () => {
+	const release = (tag_name: string, extra: Record<string, unknown> = {}) => ({
+		tag_name,
+		draft: false,
+		prerelease: false,
+		...extra,
+	});
+
+	it("names the newest release newer than this build, by version and then counter", () => {
+		const listing = [
+			release("collab-v19.7.0-2"),
+			release("collab-v19.7.0-10"),
+			release("collab-v19.8.0-1", { draft: true }),
+			release("collab-v19.6.9-40"),
+		];
+		expect(selectNewerTag(listing, "collab-v19.7.0-2")).toBe("collab-v19.7.0-10");
+		expect(selectNewerTag([...listing, release("collab-v19.8.0-1")], "collab-v19.7.0-10")).toBe("collab-v19.8.0-1");
+	});
+
+	it("names nothing when the build is current, ahead, or the listing is not one", () => {
+		expect(selectNewerTag([release("collab-v19.7.0-2")], "collab-v19.7.0-2")).toBeUndefined();
+		expect(selectNewerTag([release("collab-v19.7.0-2")], "collab-v19.7.0-10")).toBeUndefined();
+		expect(selectNewerTag([release("v1.0.0"), release("x", { prerelease: true })], null)).toBeUndefined();
+		expect(selectNewerTag({ message: "rate limited" }, null)).toBeUndefined();
+	});
+
+	it("offers any release to a development build", () => {
+		expect(selectNewerTag([release("collab-v19.7.0-2")], null)).toBe("collab-v19.7.0-2");
 	});
 });
 

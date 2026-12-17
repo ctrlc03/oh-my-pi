@@ -1,6 +1,8 @@
 import { expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Banners, bannerNotice } from "../src/components/shell/Banners";
 import { type FrozenMarkdownPrefix, Markdown, renderStreamingMarkdown } from "../src/components/transcript/Markdown";
+import { tableChartSvg } from "../src/components/transcript/table-chart";
 
 function render(text: string): string {
 	return renderToStaticMarkup(<Markdown text={text} />);
@@ -161,18 +163,116 @@ it("draws steps by status, stats with their change, and trees with folders", () 
 	expect(html).toContain('<span class="tr-tree-node">README.md</span>');
 });
 
-it("shows an image alone on its line, reads a session file's later, links a page, and keeps other sources as text", () => {
+it("shows an image alone on its line, reads a session file's later, and keeps other sources as text", () => {
 	const html = render(
-		'<img src="docs/arch.png" alt="Arch" width="50%">\n\n<img src="https://x.test/a.png" alt="r">\n\n<img src="javascript:alert(1)">\n\n<iframe src="https://example.com" title="Site"></iframe>',
+		'<img src="docs/arch.png" alt="Arch" width="50%">\n\n<img src="https://x.test/a.png" alt="r">\n\n<img src="javascript:alert(1)">\n\n<iframe src="javascript:alert(1)"></iframe>',
 	);
 	expect(html).toContain('<img data-md-src="docs/arch.png" alt="Arch" style="width:50%">');
 	expect(html).toContain('<img src="https://x.test/a.png" alt="r" loading="lazy">');
 	expect(html).toContain("&lt;img src=&quot;javascript:alert(1)&quot;&gt;");
+	expect(html).toContain("&lt;iframe src=&quot;javascript:alert(1)&quot;&gt;&lt;/iframe&gt;");
 	expect(html).not.toContain('src="javascript');
-	expect(html).toContain(
-		'<a class="tr-embed-page" href="https://example.com" target="_blank" rel="noopener">Site</a>',
-	);
 	expect(html).not.toContain("<iframe");
+});
+
+it("previews a web page embed in a sandbox with no origin of its own, under a link that opens it", () => {
+	const html = render('<iframe src="https://example.com/a?x=1&y=2" title="Site" width="600" height="240"></iframe>');
+	expect(html).toContain(
+		'<a class="tr-embed-page" href="https://example.com/a?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">Site</a>',
+	);
+	const frame = /<iframe [^>]*>/.exec(html)?.[0] ?? "";
+	expect(frame).toContain('src="https://example.com/a?x=1&amp;y=2"');
+	expect(frame).toContain('referrerpolicy="no-referrer"');
+	expect(frame).toContain('loading="lazy"');
+	expect(frame).toContain('style="width:600px;height:240px"');
+	// Without `allow-same-origin` the page cannot read this app's storage (the room keys) or its DOM.
+	const sandbox = /sandbox="([^"]*)"/.exec(frame)?.[1]?.split(" ");
+	expect(sandbox).toEqual(["allow-scripts", "allow-forms", "allow-popups"]);
+	// A height that is a share of nothing falls back to a sensible one.
+	expect(render('<iframe src="https://example.com" height="50%"></iframe>')).toContain('style="height:360px"');
+});
+
+it("leaves a local HTML embed as a link that the transcript turns into a sandboxed preview once it has read the file", () => {
+	const html = render('<iframe src="docs/demo.html" title="Demo" height="200"></iframe>');
+	expect(html).toContain('data-md-file="docs/demo.html" data-md-page="docs/demo.html"');
+	expect(html).toContain('data-md-height="200px"');
+	// Never loaded from this app's own origin.
+	expect(html).not.toContain("<iframe");
+	expect(render('<iframe src="docs/notes.txt"></iframe>')).not.toContain("data-md-page");
+});
+
+it("draws agent:// and proc:// references as chips, but not inside words, paths, links or resources", () => {
+	const html = render(
+		"Asked agent://0-Fix and `proc://bash-1`, then agent://0-Fix.sub. See [agent://x](https://e.test), https://e.test/agent://y, agent://z/output and xagent://w.",
+	);
+	expect(html).toContain(
+		'<button type="button" class="tr-chip" data-fleet="agent" data-fleet-id="0-Fix" data-state="unknown" disabled><span class="tr-chip-dot"></span>0-Fix</button>',
+	);
+	expect(html).toContain('data-fleet="proc" data-fleet-id="bash-1"');
+	expect(html).toContain('data-fleet-id="0-Fix.sub"');
+	expect(html.match(/class="tr-chip"/g)).toHaveLength(3);
+	expect(html).toContain('<a href="https://e.test" target="_blank" rel="noopener">agent://x</a>');
+	for (const plain of ["https://e.test/agent://y", "agent://z/output", "xagent://w"]) expect(html).toContain(plain);
+});
+
+it("renders chips the same while streaming as when finished", () => {
+	const text = "Spawned agent://0-Fix and proc://j1.\n\nSecond paragraph with `agent://0-Fix`.\n\nTail";
+	expect(`<div class="tr-md">${renderStreamingMarkdown(text, EMPTY).html}</div>`).toBe(render(text));
+});
+
+it("charts a table of numbers the way the terminal does, and leaves other tables alone", () => {
+	const header = ["Model", "Latency (ms)", "Cost ($)"];
+	const rows = [
+		["fast", "120", "0.4"],
+		["slow", "480", "0.1"],
+		["mid", "**250**", "0.2"],
+		["tiny", "90", "0.9"],
+		["big", "900", "0.05"],
+	];
+	const svg = tableChartSvg(header, rows);
+	expect(svg).toStartWith("<svg ");
+	// Colors are figure tokens the transcript resolves in its own theme, never fixed.
+	expect(svg).toContain("var(--");
+	expect(
+		tableChartSvg(
+			["Name", "Role"],
+			[
+				["Ann", "dev"],
+				["Bob", "ops"],
+				["Cy", "pm"],
+				["Di", "qa"],
+				["Ed", "pm"],
+			],
+		),
+	).toBeUndefined();
+	// Too few rows say too little to chart.
+	expect(tableChartSvg(header, rows.slice(0, 1))).toBeUndefined();
+});
+
+it("hides the joining and reconnecting banners' text and percentage once a transcript is on screen", () => {
+	const loading = { received: 5, total: 10 };
+	expect(bannerNotice("waiting", false, loading)).toEqual({ text: "Joining session… 50%", kind: "progress" });
+	expect(bannerNotice("reconnecting", false, loading)).toEqual({ text: "Reconnecting… 50%", kind: "progress" });
+	expect(bannerNotice("connecting", false, null)).toEqual({ text: "Connecting to relay…", kind: "plain" });
+	// A transcript on screen: a small pill without the load percentage (phones keep it; wide screens hide it in CSS).
+	expect(bannerNotice("waiting", true, loading)).toEqual({ text: "Syncing…", kind: "compact" });
+	expect(bannerNotice("reconnecting", true, loading)).toEqual({ text: "Reconnecting…", kind: "compact" });
+	expect(bannerNotice("live", true, null)).toBeNull();
+	expect(bannerNotice("ended", true, null)).toBeNull();
+	const shown = (hasEntries: boolean) =>
+		renderToStaticMarkup(
+			<Banners
+				phase="waiting"
+				endedReason={null}
+				loading={{ received: 5, total: 10 }}
+				hasEntries={hasEntries}
+				onRejoin={() => {}}
+				onNewLink={() => {}}
+			/>,
+		);
+	expect(shown(false)).toContain("Joining session… 50%");
+	expect(shown(true)).not.toMatch(/Joining|\d%/);
+	expect(shown(true)).toContain("sh-banner-compact");
 });
 
 it("makes file:line references chips that open the file at the line, except inside a link's label", () => {

@@ -24,6 +24,11 @@ async function realpathExisting(p: string): Promise<string> {
 	}
 }
 
+/** The folder scratch folders go in: `scratch/` in the omp config dir, symlinks resolved as far as they exist. */
+export async function scratchRoot(configDir: string): Promise<string> {
+	return path.join(await realpathExisting(path.resolve(configDir)), SCRATCH_DIR);
+}
+
 /** The nearest folder at or above `dir` that holds a `.git` (a repository or a linked worktree), or null. */
 export async function gitCheckoutAbove(dir: string): Promise<string | null> {
 	for (let at = dir; ; at = path.dirname(at)) {
@@ -55,7 +60,7 @@ export interface ScratchOptions {
  * repository, which is the opposite of a session without a project.
  */
 export async function createScratchFolder(options: ScratchOptions): Promise<string> {
-	const root = path.join(await realpathExisting(path.resolve(options.configDir)), SCRATCH_DIR);
+	const root = await scratchRoot(options.configDir);
 	const checkout = await gitCheckoutAbove(root);
 	if (checkout !== null)
 		throw new Error(

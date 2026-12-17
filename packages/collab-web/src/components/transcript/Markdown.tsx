@@ -252,6 +252,21 @@ function MarkdownBody({ html, resolveImage: given }: { html: string; resolveImag
 		}
 		onCopyClick(e);
 	};
+	// An image that fails to load (gone, blocked) shows its alt text at its natural width, not squeezed into the
+	// size the reply gave the picture.
+	useEffect(() => {
+		const node = root.current;
+		if (node === null) return;
+		const onError = (event: Event): void => {
+			const img = event.target;
+			if (!(img instanceof HTMLImageElement)) return;
+			img.dataset.broken = "";
+			img.style.removeProperty("width");
+			img.style.removeProperty("height");
+		};
+		node.addEventListener("error", onError, true);
+		return () => node.removeEventListener("error", onError, true);
+	}, []);
 	// React re-applies `innerHTML` whenever this object changes identity, which would wipe the portal hosts
 	// appended below on the re-render `setMounts` triggers.
 	const inner = useMemo(() => ({ __html: html }), [html]);

@@ -12,8 +12,11 @@
 # fork's own Rust addons (the fork changed crates/pi-natives, so upstream's addons would lack
 # its symbols), one per target on a runner of that target's OS and CPU:
 #
-#   darwin-arm64  macos-26           darwin-x64   macos-15-intel
+#   darwin-arm64  macos-15           darwin-x64   macos-15-intel
 #   linux-x64     ubuntu-22.04       linux-arm64  ubuntu-22.04-arm
+#
+# darwin-arm64 runs on macos-15, not macos-26: macos-26 runners went unassigned for hours at a time
+# ("not acquired by Runner … after multiple attempts"), and macos-15 is Apple Silicon with far more capacity.
 #
 # ubuntu-22.04 (glibc 2.35) is the floor for the Linux binaries, as upstream's release builds.
 # Darwin binaries are signed with a Developer ID plus notarization when the five APPLE_* secrets
@@ -149,10 +152,10 @@ jobs:
             exit 1
           fi
           keep() { if [ "$SKIP" = true ]; then jq -c "map(select($1 | not))"; else jq -c .; fi; }
-          build='[{"target":"darwin-arm64","runner":"macos-26","x64_variants":""},{"target":"darwin-x64","runner":"macos-15-intel","x64_variants":"baseline"},{"target":"linux-x64","runner":"ubuntu-22.04","x64_variants":"baseline modern"},{"target":"linux-arm64","runner":"ubuntu-22.04-arm","x64_variants":""}]'
-          desktop='[{"os":"darwin","arch":"arm64","runner":"macos-26"},{"os":"darwin","arch":"x64","runner":"macos-15-intel"},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm"},{"os":"linux","arch":"x64","runner":"ubuntu-22.04"}]'
+          build='[{"target":"darwin-arm64","runner":"macos-15","x64_variants":""},{"target":"darwin-x64","runner":"macos-15-intel","x64_variants":"baseline"},{"target":"linux-x64","runner":"ubuntu-22.04","x64_variants":"baseline modern"},{"target":"linux-arm64","runner":"ubuntu-22.04-arm","x64_variants":""}]'
+          desktop='[{"os":"darwin","arch":"arm64","runner":"macos-15"},{"os":"darwin","arch":"x64","runner":"macos-15-intel"},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm"},{"os":"linux","arch":"x64","runner":"ubuntu-22.04"}]'
           sign='["darwin-arm64","darwin-x64"]'
-          smoke='[{"target":"darwin-arm64","runner":"macos-26","artifact":"collab-signed-darwin-arm64"},{"target":"darwin-x64","runner":"macos-15-intel","artifact":"collab-signed-darwin-x64"},{"target":"linux-x64","runner":"ubuntu-22.04","artifact":"collab-binary-linux-x64"},{"target":"linux-arm64","runner":"ubuntu-22.04-arm","artifact":"collab-binary-linux-arm64"}]'
+          smoke='[{"target":"darwin-arm64","runner":"macos-15","artifact":"collab-signed-darwin-arm64"},{"target":"darwin-x64","runner":"macos-15-intel","artifact":"collab-signed-darwin-x64"},{"target":"linux-x64","runner":"ubuntu-22.04","artifact":"collab-binary-linux-x64"},{"target":"linux-arm64","runner":"ubuntu-22.04-arm","artifact":"collab-binary-linux-arm64"}]'
           {
             echo "build=$(keep '.target == "darwin-arm64"' <<< "$build")"
             echo "desktop=$(keep '.os == "darwin" and .arch == "arm64"' <<< "$desktop")"

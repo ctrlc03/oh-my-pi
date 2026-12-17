@@ -2,13 +2,15 @@
  * Warming the device transcript store for the sessions the user is likely to open next, so opening one
  * shows its transcript at once and the host sends only what followed (see `replica-cache.ts`).
  *
- * A prefetch joins the room like a guest named {@link PREFETCH_NAME}, without the link's write token and
+ * A prefetch joins the room like a guest named {@link PREFETCH_NAME} (`hello.prefetch`, which hosts that
+ * advertise `quiet-prefetch` keep out of their terminal), without the link's write token and
  * without the room's offline prompt queue (see {@link GuestClient}'s `prefetch` option), waits for the
  * snapshot to complete (the client saves it), and leaves. Only the decisions live here, as plain
  * functions; `use-prefetch-sessions.ts` runs them.
  */
 
 import { GuestClient } from "./client";
+import type { QuietHosts } from "./prefetch-hosts";
 import type { RecentRoom } from "./rooms";
 import { readJson, writeJson } from "./storage";
 
@@ -47,6 +49,8 @@ export interface PrefetchPlan {
 	/** Rooms on screen (the open session and the one beside it); never prefetched. */
 	open: ReadonlySet<string>;
 	warm: WarmTimes;
+	/** Whether each room's host advertised `quiet-prefetch` when last joined; see `prefetch-hosts.ts`. */
+	quiet: QuietHosts;
 	/** Rooms that already timed out or ended during a prefetch this page load. */
 	failed: ReadonlySet<string>;
 	now: number;
@@ -54,16 +58,18 @@ export interface PrefetchPlan {
 
 /**
  * The rooms to prefetch, in order: the {@link PREFETCH_ROOMS} most recently used rooms other than the open
- * ones, minus those warmed within {@link FRESH_MS} and those that failed. Taking the five before dropping
- * fresh ones keeps the set to the rooms the user actually returns to rather than reaching down the list.
- * View links are fine: a prefetch never uses the write token anyway.
+ * ones, minus those warmed within {@link FRESH_MS}, those that failed, and those whose host did not
+ * advertise `quiet-prefetch` at its last welcome (unknown counts as not): an older host would print the
+ * prefetch as a guest joining and leaving in its terminal. Taking the five before dropping any keeps the
+ * set to the rooms the user actually returns to rather than reaching down the list. View links are fine:
+ * a prefetch never uses the write token anyway.
  */
 export function prefetchTargets(rooms: readonly RecentRoom[], plan: PrefetchPlan): RecentRoom[] {
 	return rooms
 		.filter(room => !plan.open.has(room.roomId))
 		.sort((a, b) => b.lastSeen - a.lastSeen)
 		.slice(0, PREFETCH_ROOMS)
-		.filter(room => !plan.failed.has(room.roomId) && !isFresh(room, plan));
+		.filter(room => plan.quiet[room.roomId] === true && !plan.failed.has(room.roomId) && !isFresh(room, plan));
 }
 
 /** The saved transcript is as new as the room's last join or last prefetch, whichever is later. */

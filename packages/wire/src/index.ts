@@ -622,6 +622,19 @@ export type GuestFrame =
 			 * the acks.
 			 */
 			ackSnapshot?: true;
+			/**
+			 * A background guest that only warms the device's copy of the transcript (the web app's
+			 * session prefetch) and sends nothing. Hosts that advertise `quiet-prefetch` keep it out
+			 * of the join and leave notices and out of the participants they report; hosts that
+			 * predate the field treat it as any other guest, so a client sends it only to a host that
+			 * advertised the feature in an earlier welcome. The relay gives the host no way to withhold a
+			 * broadcast from one peer or to close its connection, so the host bounds the invisibility
+			 * instead: the guest is view-only (a write token is ignored), and if it is still connected 3 s
+			 * after its snapshot was sent, or 20 s after its hello, it is announced and listed like any
+			 * guest. A second `prefetch` hello within a minute of the first is honoured as an ordinary
+			 * join. The guest closes its own connection as soon as its snapshot is complete.
+			 */
+			prefetch?: true;
 	  }
 	/**
 	 * `deliver` absent = steer into the running turn. `follow-up`: when the
@@ -729,6 +742,7 @@ export type CollabFeature =
 	| "pr-watch"
 	| "permission-mode"
 	| "history-paging"
+	| "quiet-prefetch"
 	| "private";
 
 /** A slash command a writer may run by sending it as a `prompt` (`/name args`). */

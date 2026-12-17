@@ -16,6 +16,7 @@ import {
 	prefetchRoom,
 	prefetchTargets,
 } from "./prefetch-sessions";
+import { loadQuietHosts } from "./prefetch-hosts";
 import { loadRooms, roomIdOf } from "./rooms";
 
 /** Pause between two prefetches, so a burst of joins does not hold the relay. */
@@ -81,6 +82,7 @@ export function usePrefetchSessions(client: GuestClient | null, links: readonly 
 			const [room] = prefetchTargets(loadRooms(), {
 				open,
 				warm: loadWarm(),
+				quiet: loadQuietHosts(),
 				failed: failed.current,
 				now: Date.now(),
 			});

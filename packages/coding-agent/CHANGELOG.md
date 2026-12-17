@@ -18,6 +18,7 @@
 
 ### Added
 
+- A collab host keeps a guest whose hello says `prefetch` (the web app warming its transcript copy of a recent session) out of its `joined`/`left the collab session` notices, the participant count and the participants it reports, and advertises the `quiet-prefetch` feature so clients know it may. The quiet guest is view-only and is bounded: it is announced and listed like any guest if it is still connected 3 s after its snapshot was sent or 20 s after its hello, and a second quiet hello within a minute of the first is treated as an ordinary join (the relay cannot withhold broadcasts from, or disconnect, one peer).
 - `tts` and cloud speech vocalization accept `xiaomi-tts` models, such as Xiaomi MiMo TTS ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
 - `/reload tree` also reloads every live subagent below the current session, and `/reload` works in a subagent's view.
 - The `/reload` completion shows whether context changes are held for the warm prompt cache.

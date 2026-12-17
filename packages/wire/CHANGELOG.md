@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added `hello.prefetch` and the `quiet-prefetch` collab feature: a guest that only warms a device's copy of the transcript says `prefetch`, and a host that advertises `quiet-prefetch` keeps it out of its join and leave notices and its participant list for as long as it takes to send the snapshot (the guest is view-only, and is announced if it stays connected 3 s after the snapshot or 20 s after its hello).
 - Added `lan=` to collab links: `formatCollabLink` takes `lanRelayUrls` (private-network relays the host also serves the room on, at most `MAX_LAN_RELAYS`), `parseCollabLink` returns them as `lanWsUrls`, and `normalizeLanRelayUrl` accepts only private IP addresses with a port. Links without it parse and format as before.
 
 ### Changed

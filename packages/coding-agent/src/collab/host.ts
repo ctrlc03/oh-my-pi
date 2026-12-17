@@ -138,6 +138,20 @@ const STATE_TRIGGER_EVENTS: Record<string, true> = {
 	auto_retry_end: true,
 };
 
+/**
+ * A peer whose hello says `prefetch` is kept out of notices and participants only while it warms its
+ * transcript copy: until this long after its hello, or {@link QUIET_PREFETCH_GRACE_MS} after its
+ * snapshot's last frame was sent, whichever comes first. The relay offers the host no way to withhold
+ * a broadcast from one connected peer or to close its connection, and every holder of the room key can
+ * read what is broadcast, so the bound is on invisibility: a peer still connected past it is announced
+ * and listed like any guest. A prefetch client closes itself as soon as its snapshot completes.
+ * Reconnecting would start a new window, so a quiet hello is honoured only {@link QUIET_PREFETCH_SPACING_MS}
+ * after the previous one began; a second prefetch inside that time is announced like any guest, and a
+ * repeated hello on one connection keeps its first window.
+ */
+const QUIET_PREFETCH_MAX_MS = 20_000;
+const QUIET_PREFETCH_SPACING_MS = 60_000;
+const QUIET_PREFETCH_GRACE_MS = 3_000;
 const STATE_DEBOUNCE_MS = 100;
 const AGENTS_DEBOUNCE_MS = 100;
 /** Gathers streaming updates and subagent ticks that land together into one flush. */
@@ -196,6 +210,7 @@ const COLLAB_FEATURES: CollabFeature[] = [
 	"approval-grants",
 	"pr-watch",
 	"history-paging",
+	"quiet-prefetch",
 ];
 
 /** A prompt's message content: the text, plus any images the guest attached. */
@@ -446,6 +461,8 @@ export class CollabHost {
 	/** Rejects the in-flight first-open wait when `stop()` overtakes `start()`. */
 	#abortStart: ((reason: Error) => void) | null = null;
 	#unsubscribe?: () => void;
+	/** When the last quiet window began, epoch ms; see {@link QUIET_PREFETCH_SPACING_MS}. */
+	#quietStartedAt = 0;
 	/**
 	 * Guest identity and permission, keyed by relay peer id. Drives the
 	 * participant list, notices, the status segment and the writable-peer fan-out.
@@ -454,7 +471,19 @@ export class CollabHost {
 	 * yet, and after a shed, when the peer leaves the participant list but is
 	 * still owed a resync error.
 	 */
-	#peers = new Map<number, { name: string; canWrite: boolean; zip: boolean }>();
+	#peers = new Map<
+		number,
+		{
+			name: string;
+			canWrite: boolean;
+			zip: boolean;
+			/** `hello.prefetch` and still inside its window; see {@link QUIET_PREFETCH_MAX_MS}. Quiet peers are read-only. */
+			quiet: boolean;
+			/** Epoch ms after which a quiet peer is announced. */
+			quietUntil: number;
+			quietTimer?: Timer;
+		}
+	>();
 	/**
 	 * Never reset, including across a room recreation: ids must not be reissued, or
 	 * a late `ui-response` carrying an old id would settle an unrelated new request.
@@ -604,6 +633,8 @@ export class CollabHost {
 	get participants(): CollabParticipant[] {
 		const list: CollabParticipant[] = [{ name: collabDisplayName(this.#ctx), role: "host" }];
 		for (const peer of this.#peers.values()) {
+			// A prefetch guest (`hello.prefetch`) is the app warming its cache, not someone watching.
+			if (peer.quiet) continue;
 			list.push({ name: peer.name, role: "guest", readOnly: peer.canWrite ? undefined : true });
 		}
 		return list;
@@ -1350,11 +1381,24 @@ export class CollabHost {
 			return;
 		}
 		const cleanName = name.trim().slice(0, 64) || `guest-${fromPeer}`;
-		const canWrite = this.#verifyWriteToken(writeToken);
 		const firstPeer = this.#peers.size === 0;
 		const registered = this.#peers.get(fromPeer);
+		clearTimeout(registered?.quietTimer);
+		const now = Date.now();
+		// A guest that asks not to be announced gets one bounded window, and is view-only whatever token it sends.
+		let quiet = false;
+		const quietUntil = registered?.quietUntil ?? now + QUIET_PREFETCH_MAX_MS;
+		if (hello.prefetch === true) {
+			if (registered) quiet = registered.quiet;
+			else if (now - this.#quietStartedAt >= QUIET_PREFETCH_SPACING_MS) {
+				quiet = true;
+				this.#quietStartedAt = now;
+			}
+		}
+		const canWrite = !quiet && this.#verifyWriteToken(writeToken);
 		const zip = hello.zip === true;
-		this.#peers.set(fromPeer, { name: cleanName, canWrite, zip });
+		const peer = { name: cleanName, canWrite, zip, quiet, quietUntil };
+		this.#peers.set(fromPeer, peer);
 
 		const socket = this.#socket;
 		if (!socket) return;
@@ -1423,7 +1467,16 @@ export class CollabHost {
 			acked = frame => typeof frame !== "string" || !unacked.has(frame);
 		}
 		// Compression is per recipient: only a peer that said `zip` in its hello can open it.
-		if (!socket.sendBatch(this.#welcomeBatch(welcome, snapshotEntries, asks), fromPeer, retainedBytes, zip, acked)) {
+		const snapshotSent = quiet ? () => this.#armQuietExpiry(fromPeer, QUIET_PREFETCH_GRACE_MS) : undefined;
+		if (
+			!socket.sendBatch(
+				this.#welcomeBatch(welcome, snapshotEntries, asks, snapshotSent),
+				fromPeer,
+				retainedBytes,
+				zip,
+				acked,
+			)
+		) {
 			// The guest applies nothing before a welcome, so record nothing for it either.
 			if (registered) this.#peers.set(fromPeer, registered);
 			else this.#peers.delete(fromPeer);
@@ -1440,16 +1493,41 @@ export class CollabHost {
 			// A hello without the write token demotes the peer; it can no longer answer.
 			this.#dropAskRecipient(fromPeer);
 		}
-		this.#ctx.session.emitNotice(
-			"info",
-			`${cleanName} joined the collab session${canWrite ? "" : " (read-only)"}`,
-			"collab",
-		);
+		if (quiet) this.#armQuietExpiry(fromPeer, QUIET_PREFETCH_MAX_MS);
+		else this.#announceJoin(cleanName, canWrite);
 		this.#updateStatusSegment();
 		this.#scheduleStateBroadcast();
 		// The welcome above used the last listing; the next writer's gets a fresher one.
 		if (canWrite) void this.#refreshResumeChoices();
 		if (canWrite) this.#sendUsageLimits(fromPeer);
+	}
+
+	#announceJoin(name: string, canWrite: boolean): void {
+		this.#ctx.session.emitNotice(
+			"info",
+			`${name} joined the collab session${canWrite ? "" : " (read-only)"}`,
+			"collab",
+		);
+	}
+
+	/**
+	 * Ends a quiet peer's invisibility `ms` from now, or at its hard cap if that is sooner: it is then
+	 * announced and listed like any guest. A peer that left or was replaced by then is left alone.
+	 */
+	#armQuietExpiry(peerId: number, ms: number): void {
+		const peer = this.#peers.get(peerId);
+		if (!peer?.quiet) return;
+		clearTimeout(peer.quietTimer);
+		const delay = Math.max(0, Math.min(ms, peer.quietUntil - Date.now()));
+		peer.quietTimer = setTimeout(() => {
+			peer.quietTimer = undefined;
+			if (this.#stopped || this.#peers.get(peerId) !== peer || !peer.quiet) return;
+			peer.quiet = false;
+			this.#announceJoin(peer.name, peer.canWrite);
+			this.#updateStatusSegment();
+			this.#scheduleStateBroadcast();
+		}, delay);
+		peer.quietTimer.unref();
 	}
 
 	/**
@@ -1527,14 +1605,19 @@ export class CollabHost {
 		return { json, bytes };
 	}
 
-	/** The welcome, its snapshot chunks, then the replayed asks, as one lazily drained batch. */
+	/**
+	 * The welcome, its snapshot chunks, then the replayed asks, as one lazily drained batch.
+	 * `snapshotSent` runs when the sender comes back for the frame after the last chunk, so the chunks are out.
+	 */
 	*#welcomeBatch(
 		welcome: EncodedFrame,
 		entries: { json: string[]; bytes: number[] },
 		asks: readonly EncodedFrame[],
+		snapshotSent?: () => void,
 	): Generator<EncodedFrame> {
 		yield welcome;
 		yield* this.#snapshotChunks(entries.json, entries.bytes);
+		snapshotSent?.();
 		yield* asks;
 	}
 
@@ -2139,12 +2222,13 @@ export class CollabHost {
 
 	/** Identity and UI only: the socket already retired the peer and dropped its backlog. */
 	#handlePeerLeft(peer: number): void {
-		const name = this.#peers.get(peer)?.name;
+		const left = this.#peers.get(peer);
+		clearTimeout(left?.quietTimer);
 		this.#peers.delete(peer);
 		this.#dropAskRecipient(peer);
 		// Relay controls arrive outside the normal frame handler.
 		if (!this.#guestTrafficAllowed()) return;
-		if (name) this.#ctx.session.emitNotice("info", `${name} left the collab session`, "collab");
+		if (left && !left.quiet) this.#ctx.session.emitNotice("info", `${left.name} left the collab session`, "collab");
 		this.#updateStatusSegment();
 		this.#scheduleStateBroadcast();
 	}
@@ -2152,7 +2236,9 @@ export class CollabHost {
 	/** The socket discarded this peer's backlog to keep the room alive; drop it and tell it to rejoin. */
 	#handlePeerOverload(peer: number): void {
 		if (this.#stopped) return;
-		const name = this.#peers.get(peer)?.name;
+		const dropped = this.#peers.get(peer);
+		clearTimeout(dropped?.quietTimer);
+		const name = dropped?.quiet ? undefined : dropped?.name;
 		this.#peers.delete(peer);
 		this.#dropAskRecipient(peer);
 		if (!this.#sendResync(peer)) {
@@ -2978,6 +3064,6 @@ export class CollabHost {
 	}
 
 	#updateStatusSegment(): void {
-		this.#ctx.statusLine.setCollabStatus({ role: "host", participantCount: this.#peers.size + 1 });
+		this.#ctx.statusLine.setCollabStatus({ role: "host", participantCount: this.participants.length });
 	}
 }

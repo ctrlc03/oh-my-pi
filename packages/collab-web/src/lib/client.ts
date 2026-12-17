@@ -51,6 +51,7 @@ import { CAN_INFLATE, importRoomKey } from "./codec";
 import { compactionNotice } from "./compaction";
 import { recordEvent } from "./diag-log";
 import { COLLAB_PROTO, encodeBase64Url, parseCollabLink } from "./link";
+import { recordQuietHost } from "./prefetch-hosts";
 import { type CachedReplica, type ReplicaStore, replicaStore } from "./replica-cache";
 import { loadPromptQueue, type QueuedPrompt, savePromptQueue } from "./rooms";
 import { CollabSocket } from "./socket";
@@ -313,6 +314,8 @@ export class GuestClient {
 	readonly #name: string;
 	/** base64url write token from a full link; absent when joined via a view link. */
 	readonly #writeToken: string | undefined;
+	/** A background client that only warms the device transcript store; see the constructor's `prefetch` option. */
+	readonly #prefetch: boolean;
 	readonly #listeners = new Set<() => void>();
 	readonly #pendingTranscripts = new Map<number, PendingTranscript>();
 	readonly #pendingHistory = new Map<number, PendingHistory>();
@@ -429,7 +432,8 @@ export class GuestClient {
 	 * `prefetch` makes a background client that only warms the device transcript store (see
 	 * `use-prefetch-sessions.ts`): it joins without the link's write token, so the host treats it as a
 	 * view-only guest, and it never loads the room's offline prompt queue, so nothing it receives
-	 * can send a prompt or flush queued ones.
+	 * can send a prompt or flush queued ones. Its hello says `prefetch`, which hosts that advertise
+	 * `quiet-prefetch` keep out of their join and leave notices; the caller joins only such hosts.
 	 * @throws Error when the link does not parse.
 	 */
 	constructor(
@@ -441,7 +445,8 @@ export class GuestClient {
 		const parsed = parseCollabLink(link);
 		if ("error" in parsed) throw new Error(parsed.error);
 		this.#name = displayName;
-		this.#writeToken = parsed.writeToken && !options.prefetch ? encodeBase64Url(parsed.writeToken) : undefined;
+		this.#prefetch = options.prefetch === true;
+		this.#writeToken = parsed.writeToken && !this.#prefetch ? encodeBase64Url(parsed.writeToken) : undefined;
 		this.#roomId = parsed.roomId;
 		this.#store = store;
 		// A view link never queues: the host would drop every prompt.
@@ -831,6 +836,7 @@ export class GuestClient {
 			zip: CAN_INFLATE ? true : undefined,
 			pagedHistory: true,
 			ackSnapshot: true,
+			prefetch: this.#prefetch ? true : undefined,
 		});
 	}
 
@@ -1029,6 +1035,8 @@ export class GuestClient {
 				this.#profiles = frame.profiles ?? null;
 				this.#agent = frame.agent ?? null;
 				this.#features = featureMap(frame.features);
+				// What lets the app prefetch this room later without a join notice on its host.
+				if (!this.#prefetch) recordQuietHost(this.#roomId, Object.hasOwn(this.#features, "quiet-prefetch"));
 				this.#commands = frame.commands ?? NO_COMMANDS;
 				this.#clearUiRequests();
 				this.#welcomed = true;

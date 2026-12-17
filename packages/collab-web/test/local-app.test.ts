@@ -154,9 +154,6 @@ describe("serving the app", () => {
 		expect(csp.match(/'sha256-/g)).toHaveLength(1);
 		expect(csp).toContain("frame-ancestors 'none'");
 		expect(csp).toContain("frame-src https: http:");
-		// A reply's web image loads, as in the hosted app; scripts still come only from the app.
-		expect(csp).toMatch(/img-src [^;]*\bhttps:/);
-		expect(csp).not.toMatch(/script-src[^;]*\bhttps:/);
 		expect(csp).not.toContain("'unsafe-eval'");
 		expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
 	});

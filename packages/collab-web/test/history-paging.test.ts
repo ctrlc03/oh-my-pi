@@ -1,7 +1,7 @@
 /**
  * Contract: a browser guest that joined a long session from its newest turns
  * knows how much earlier history is missing, pages it in ahead of the entries
- * it holds when asked, and never saves a replica that lacks the session's start.
+ * it holds when asked, and saves the newest turns with how many entries come before them.
  * A host that cut the snapshot for a guest is the only reason entries are
  * missing, so a welcome without `truncated` leaves nothing to load.
  */
@@ -115,18 +115,18 @@ describe("GuestClient history paging", () => {
 		}
 	});
 
-	it("never saves a replica that lacks the session's start", async () => {
+	it("saves the newest turns with the count of entries before them, and the whole session once paged in", async () => {
 		vi.useFakeTimers();
 		try {
-			const saved: unknown[] = [];
+			const saved: { ids: string[]; earlier: number | null }[] = [];
 			const store: ReplicaStore = {
 				load: () => Promise.resolve(null),
-				replace: (_room, _header, entries) => {
-					saved.push(entries.length);
+				replace: (_room, _header, entries, earlier) => {
+					saved.push({ ids: entries.map(entry => entry.id), earlier });
 					return Promise.resolve();
 				},
-				append: (_room, _header, _from, entries) => {
-					saved.push(entries.length);
+				append: (_room, _header, _from, entries, earlier) => {
+					saved.push({ ids: entries.map(entry => entry.id), earlier });
 					return Promise.resolve();
 				},
 				move: () => Promise.resolve(),
@@ -134,14 +134,13 @@ describe("GuestClient history paging", () => {
 			};
 			const client = truncatedClient(store);
 			client.persist();
-			expect(saved).toEqual([]);
+			expect(saved).toEqual([{ ids: ["e4", "e5"], earlier: 4 }]);
 
-			// Once every page is in, the whole transcript is what a reopened app resumes from.
 			const load = client.loadEarlier({ all: true });
 			client.applyFrameForTest(history(1, [prompt(0), prompt(1), prompt(2), prompt(3)], 0));
 			await load;
 			client.persist();
-			expect(saved).toEqual([6]);
+			expect(saved.at(-1)).toEqual({ ids: ["e0", "e1", "e2", "e3", "e4", "e5"], earlier: null });
 		} finally {
 			vi.useRealTimers();
 		}

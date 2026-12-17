@@ -597,6 +597,7 @@ describe("GuestClient saved transcript", () => {
 	const e2 = messageEntry("e2", { role: "user", content: "two", timestamp: 2 });
 	const e3 = messageEntry("e3", { role: "user", content: "three", timestamp: 3 });
 	const e4 = messageEntry("e4", { role: "user", content: "four", timestamp: 4 });
+	const e5 = messageEntry("e5", { role: "user", content: "five", timestamp: 5 });
 
 	/** The IndexedDB store's contract, in memory: rooms point at sessions, appends extend a saved prefix. */
 	function memoryStore(): ReplicaStore {
@@ -605,17 +606,18 @@ describe("GuestClient saved transcript", () => {
 		return {
 			async load(roomId) {
 				const saved = sessions.get(rooms.get(roomId) ?? "");
-				return saved ? { header: saved.header, entries: [...saved.entries] } : null;
+				return saved ? { header: saved.header, entries: [...saved.entries], earlier: saved.earlier } : null;
 			},
-			async replace(roomId, header, entries) {
-				sessions.set(header.id, { header, entries: [...entries] });
+			async replace(roomId, header, entries, earlier) {
+				sessions.set(header.id, { header, entries: [...entries], earlier });
 				rooms.set(roomId, header.id);
 			},
-			async append(roomId, header, from, entries) {
+			async append(roomId, header, from, entries, earlier) {
 				const saved = sessions.get(header.id);
 				if (!saved || saved.entries.length < from) throw new Error("append past the saved prefix");
 				saved.entries.length = from;
 				saved.entries.push(...entries);
+				saved.earlier = earlier;
 				rooms.set(roomId, header.id);
 			},
 			async move(from, to) {
@@ -675,6 +677,34 @@ describe("GuestClient saved transcript", () => {
 		await settle();
 		return client;
 	}
+
+	it("reopens a long session from its saved newest turns, resumes after them, and still offers the earlier ones", async () => {
+		await withSocket(async sent => {
+			const store = memoryStore();
+			const first = new GuestClient(LINK, "tester", store);
+			first.connect();
+			await settle();
+			first.applyFrameForTest(welcome(2, { truncated: { omitted: 4, firstOmittedId: "e0" } }));
+			first.applyFrameForTest(snapshotChunk([e3, e4]));
+			first.close();
+			await settle();
+
+			const reopened = await reopen(store);
+			expect(reopened.getSnapshot().entries).toEqual([e3, e4]);
+			expect(reopened.getSnapshot().earlier).toBe(4);
+			expect(lastHello(sent).resume).toEqual({ sessionId: HEADER.id, entryId: "e4" });
+			// While the delta loads, the saved turns stay on screen and the progress counts only the delta.
+			reopened.applyFrameForTest(welcome(1, { resumed: true }));
+			expect(reopened.getSnapshot().entries).toEqual([e3, e4]);
+			expect(reopened.getSnapshot().loading).toEqual({ received: 0, total: 1 });
+			// It appends to the saved tail and leaves the earlier count alone.
+			reopened.applyFrameForTest(snapshotChunk([e5]));
+			expect(reopened.getSnapshot().entries).toEqual([e3, e4, e5]);
+			expect(reopened.getSnapshot().earlier).toBe(4);
+			expect(reopened.getSnapshot().loading).toBeNull();
+			reopened.close();
+		});
+	});
 
 	it("shows the saved transcript before the host answers and resumes after its last entry", async () => {
 		await withSocket(async sent => {

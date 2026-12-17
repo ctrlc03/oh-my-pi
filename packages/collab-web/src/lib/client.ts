@@ -51,7 +51,7 @@ import { CAN_INFLATE, importRoomKey } from "./codec";
 import { compactionNotice } from "./compaction";
 import { recordEvent } from "./diag-log";
 import { COLLAB_PROTO, encodeBase64Url, parseCollabLink } from "./link";
-import { type ReplicaStore, replicaStore } from "./replica-cache";
+import { type CachedReplica, type ReplicaStore, replicaStore } from "./replica-cache";
 import { loadPromptQueue, type QueuedPrompt, savePromptQueue } from "./rooms";
 import { CollabSocket } from "./socket";
 
@@ -318,8 +318,8 @@ export class GuestClient {
 	readonly #pendingHistory = new Map<number, PendingHistory>();
 	/**
 	 * Entries of the host session before the replica's first that were never loaded (the host
-	 * sent only the newest turns); null when the replica holds the whole session. Kept in memory
-	 * only: a replica with an unloaded start is never saved, so a saved one is always whole.
+	 * sent only the newest turns); null when the replica holds the whole session. Saved with the
+	 * replica, so a reopened one still knows what it lacks.
 	 */
 	#earlier: number | null = null;
 	/** The in-flight `loadEarlier`, shared by callers that ask meanwhile. */
@@ -484,26 +484,25 @@ export class GuestClient {
 		// session's: completion schedules the write.
 		if (store === null || header === null || this.#pendingSnapshot !== null) return;
 		if (this.#replicaSessionId !== header.id) return;
-		// A replica that lacks the session's start would come back as if it were whole.
-		if (this.#earlier !== null) return;
 		const fail = (err: unknown): void => console.warn("collab: saving the transcript failed", err);
 		if (this.#savedGen !== this.#replicaGen) {
 			const entries = this.#entries.slice();
 			this.#savedGen = this.#replicaGen;
 			this.#savedCount = entries.length;
-			store.replace(this.#roomId, header, entries).catch(fail);
+			store.replace(this.#roomId, header, entries, this.#earlier).catch(fail);
 		} else if (this.#entries.length > this.#savedCount) {
 			const from = this.#savedCount;
 			const added = this.#entries.slice(from);
 			this.#savedCount = this.#entries.length;
-			store.append(this.#roomId, header, from, added).catch(fail);
+			store.append(this.#roomId, header, from, added, this.#earlier).catch(fail);
 		}
 	}
 
 	/** Shows the saved transcript, unless the connection already delivered one. */
-	#seed(cached: { header: SessionHeader; entries: SessionEntry[] } | null): void {
+	#seed(cached: CachedReplica | null): void {
 		if (cached === null || this.#entries.length > 0 || this.#header !== null) return;
 		this.#entries = cached.entries;
+		this.#earlier = cached.earlier;
 		this.#publishedEntries = cached.entries.slice();
 		this.#header = cached.header;
 		this.#replicaSessionId = cached.header.id;
@@ -726,7 +725,10 @@ export class GuestClient {
 		}
 		if (loaded === 0) {
 			if (remaining === omitted) this.#pushNotice("warning", "The host did not send earlier history; try again");
-			else this.#earlier = null;
+			else {
+				this.#earlier = null;
+				this.#replicaChanged(true);
+			}
 			return 0;
 		}
 		// A reconnect or a rewind during the request may have replaced the start of the replica.

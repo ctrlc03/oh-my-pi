@@ -1,7 +1,9 @@
 /**
  * Session transcripts saved on this device, so reopening the app shows the
  * last-known transcript at once and the host sends only what followed it (a
- * delta resume) instead of the whole session.
+ * delta resume) instead of the whole session. A long session's replica may hold
+ * only its newest turns; the row records how many entries come before them, so
+ * the reopened transcript still offers _Load earlier_.
  *
  * IndexedDB, three stores: `rooms` (roomId → sessionId), `sessions` (header and
  * entry count per session) and `entries` (keyed `[sessionId, index]`). Rooms
@@ -14,13 +16,15 @@ import type { SessionEntry, SessionHeader } from "@oh-my-pi/pi-wire";
 const DB_NAME = "omp-collab-replicas";
 const DB_VERSION = 1;
 /** Sessions kept; the least recently saved beyond this are dropped. */
-const MAX_SESSIONS = 8;
+const MAX_SESSIONS = 16;
 /** WebKit can leave `indexedDB.open` pending on a cold launch: join without the cache rather than wait. */
 const LOAD_TIMEOUT_MS = 1500;
 
 export interface CachedReplica {
 	header: SessionHeader;
 	entries: SessionEntry[];
+	/** Entries of the session before the first saved one; null when the replica holds the whole session. */
+	earlier: number | null;
 }
 
 interface RoomRow {
@@ -33,15 +37,28 @@ interface SessionRow {
 	header: SessionHeader;
 	count: number;
 	savedAt: number;
+	/** {@link CachedReplica.earlier}; absent on rows saved before it existed, which were always whole. */
+	earlier?: number | null;
 }
 
 export interface ReplicaStore {
 	/** The room's saved transcript, or null when there is none (or it cannot be read in time). */
 	load(roomId: string): Promise<CachedReplica | null>;
-	/** Replace the session's saved transcript and point the room at it. */
-	replace(roomId: string, header: SessionHeader, entries: readonly SessionEntry[]): Promise<void>;
+	/** Replace the session's saved transcript and point the room at it; `earlier` as in {@link CachedReplica}. */
+	replace(
+		roomId: string,
+		header: SessionHeader,
+		entries: readonly SessionEntry[],
+		earlier: number | null,
+	): Promise<void>;
 	/** Add `entries` after the first `from` saved entries of the session. */
-	append(roomId: string, header: SessionHeader, from: number, entries: readonly SessionEntry[]): Promise<void>;
+	append(
+		roomId: string,
+		header: SessionHeader,
+		from: number,
+		entries: readonly SessionEntry[],
+		earlier: number | null,
+	): Promise<void>;
 	/** Point room `to` at the session room `from` showed; `from` is forgotten. */
 	move(from: string, to: string): Promise<void>;
 	/** Forget the room; its session goes once no room points at it. */
@@ -143,7 +160,7 @@ function createStore(): ReplicaStore {
 		]);
 		// A count mismatch is a write that never finished: rejoin for a full snapshot.
 		if (!session || entries.length !== session.count) return null;
-		return { header: session.header, entries };
+		return { header: session.header, entries, earlier: session.earlier ?? null };
 	};
 
 	const write = async (
@@ -151,6 +168,7 @@ function createStore(): ReplicaStore {
 		header: SessionHeader,
 		from: number,
 		rows: readonly SessionEntry[],
+		earlier: number | null,
 		replace: boolean,
 	): Promise<void> => {
 		const handle = await database();
@@ -158,7 +176,13 @@ function createStore(): ReplicaStore {
 		const entries = tx.objectStore("entries");
 		if (replace) entries.delete(entryRange(header.id));
 		for (let i = 0; i < rows.length; i++) entries.put(rows[i], [header.id, from + i]);
-		const row: SessionRow = { sessionId: header.id, header, count: from + rows.length, savedAt: Date.now() };
+		const row: SessionRow = {
+			sessionId: header.id,
+			header,
+			count: from + rows.length,
+			savedAt: Date.now(),
+			earlier,
+		};
 		tx.objectStore("sessions").put(row);
 		tx.objectStore("rooms").put({ roomId, sessionId: header.id } satisfies RoomRow);
 		await committed(tx);
@@ -167,8 +191,8 @@ function createStore(): ReplicaStore {
 
 	return {
 		load: roomId => withTimeout(read(roomId), LOAD_TIMEOUT_MS, null),
-		replace: (roomId, header, rows) => write(roomId, header, 0, rows, true),
-		append: (roomId, header, from, rows) => write(roomId, header, from, rows, false),
+		replace: (roomId, header, rows, earlier) => write(roomId, header, 0, rows, earlier, true),
+		append: (roomId, header, from, rows, earlier) => write(roomId, header, from, rows, earlier, false),
 		async move(from, to) {
 			const tx = (await database()).transaction("rooms", "readwrite");
 			const rooms = tx.objectStore("rooms");

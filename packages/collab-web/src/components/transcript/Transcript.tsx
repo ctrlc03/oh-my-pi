@@ -60,7 +60,7 @@ import { toLayout } from "../../lib/zoom";
 import type { ToolRenderHost } from "../../tool-render";
 import { type HideArgs, useBlocks } from "./use-blocks";
 import { buildChatItems, type ChatItem, type ChatToolCall } from "./chat-items";
-import { Markdown, MarkdownFileLinks, StreamingMarkdown } from "./Markdown";
+import { Markdown, type MarkdownFileAccess, MarkdownFiles, StreamingMarkdown } from "./Markdown";
 import { BlockShell, BlocksContext, type HideView, HiddenRowContext, useFlash } from "./Block";
 import { HiddenMarker } from "./HiddenMarker";
 import { ThinkingBlock } from "./ThinkingBlock";
@@ -1158,13 +1158,24 @@ export function Transcript(props: TranscriptProps): ReactNode {
 	const tailStart = Math.max(floor, entries.length - WINDOW);
 	const start = pinnedStart === null ? tailStart : Math.max(floor, Math.min(pinnedStart, tailStart));
 	const visible = useMemo(() => entries.slice(start), [entries, start]);
-	// A reply's link to a file on the host (`[ROADMAP.md](ROADMAP.md)`) opens it in the session's viewer or editor.
-	const openLinkedFile = useMemo(() => {
+	// A reply's link to a file on the host (`[ROADMAP.md](ROADMAP.md)`, `src/a.ts:42`) opens it in the session's viewer
+	// or editor; an image it embeds by its path (`<img src="docs/arch.png">`) is read from the session's folder.
+	const markdownFiles = useMemo<MarkdownFileAccess>(() => {
 		const open = host?.openFile;
-		if (open === undefined) return undefined;
-		return (href: string) => {
-			const path = linkedFilePath(href);
-			if (path !== null) open(path);
+		const read = host?.readImage;
+		return {
+			open:
+				open &&
+				((href, line) => {
+					const path = linkedFilePath(href);
+					if (path !== null) open(path, line);
+				}),
+			readImage:
+				read &&
+				(href => {
+					const path = linkedFilePath(href);
+					return path === null ? Promise.resolve(null) : read(path);
+				}),
 		};
 	}, [host]);
 	const otherModels = useMemo(() => answeredByOtherModel(entries, sessionModel), [entries, sessionModel]);
@@ -1688,7 +1699,7 @@ export function Transcript(props: TranscriptProps): ReactNode {
 			}}
 		>
 			<BlocksContext.Provider value={blockUi.context}>
-				<MarkdownFileLinks.Provider value={openLinkedFile}>
+				<MarkdownFiles.Provider value={markdownFiles}>
 					{settled && entries.length === 0 && stream === null && !working && (
 						<div className="tr-empty">No activity yet</div>
 					)}
@@ -1851,7 +1862,7 @@ export function Transcript(props: TranscriptProps): ReactNode {
 							</button>
 						</div>
 					)}
-				</MarkdownFileLinks.Provider>
+				</MarkdownFiles.Provider>
 			</BlocksContext.Provider>
 			{blockUi.overlay}
 		</div>

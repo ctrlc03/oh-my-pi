@@ -162,7 +162,7 @@ describe("the start draft", () => {
 	});
 
 	it("keeps the folder and workspace mode for the next draft, and empties what belonged to the session just started", () => {
-		expect(nextDraft(draft)).toEqual({ ...draft, prompt: "", branch: "" });
+		expect(nextDraft(draft)).toEqual({ ...draft, prompt: "", branch: "", name: "" });
 	});
 
 	it("labels folders", () => {

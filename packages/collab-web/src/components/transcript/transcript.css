@@ -1870,3 +1870,286 @@
 		inset: -12px -6px;
 	}
 }
+
+/* ── omp's rich Markdown blocks (rich-blocks.ts): callouts, folds, tabs, columns, cards, steps, stats, trees ── */
+
+/* Tones as the terminal names them, from the theme's own colors. */
+.tr-md [data-tone] {
+	--tr-tone: var(--fg-muted);
+}
+.tr-md [data-tone="accent"] {
+	--tr-tone: var(--accent);
+}
+.tr-md [data-tone="success"] {
+	--tr-tone: var(--ok);
+}
+.tr-md [data-tone="warning"] {
+	--tr-tone: var(--warn);
+}
+.tr-md [data-tone="error"] {
+	--tr-tone: var(--err);
+}
+.tr-md [data-tone="violet"] {
+	--tr-tone: #a78bfa;
+}
+.tr-md [data-tone="teal"] {
+	--tr-tone: #2dd4bf;
+}
+
+.tr-md .tr-callout {
+	margin: calc(12px * var(--reading-gap)) 0;
+	padding: 10px 14px;
+	border-left: 3px solid var(--tr-tone);
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--tr-tone) 8%, transparent);
+}
+.tr-md .tr-callout-head {
+	font-weight: 600;
+	color: var(--tr-tone);
+}
+.tr-md .tr-callout-body > :first-child {
+	margin-top: 4px;
+}
+.tr-md .tr-callout-body > :last-child {
+	margin-bottom: 0;
+}
+
+.tr-md .tr-fold {
+	margin: calc(10px * var(--reading-gap)) 0;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+}
+.tr-md .tr-fold > summary {
+	padding: 6px 12px;
+	cursor: pointer;
+	font-weight: 600;
+	color: var(--fg-muted);
+}
+.tr-md .tr-fold[open] > summary {
+	border-bottom: 1px solid var(--border);
+}
+.tr-md .tr-fold-body {
+	padding: 4px 12px;
+	overflow-x: auto;
+}
+
+.tr-md .tr-tabs {
+	margin: calc(12px * var(--reading-gap)) 0;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+}
+.tr-md .tr-tab-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	padding: 4px 6px 0;
+	border-bottom: 1px solid var(--border);
+}
+.tr-md .tr-tab {
+	padding: 6px 10px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: none;
+	color: var(--fg-muted);
+	font: 500 13px / 1.3 var(--font-ui);
+	cursor: pointer;
+}
+.tr-md .tr-tab[aria-selected="true"] {
+	color: var(--fg);
+	border-bottom-color: var(--accent);
+}
+.tr-md .tr-tab-panel {
+	padding: 4px 12px;
+	overflow-x: auto;
+}
+
+.tr-md .tr-columns {
+	display: grid;
+	grid-template-columns: repeat(var(--tr-columns), minmax(0, 1fr));
+	gap: 12px;
+	margin: calc(12px * var(--reading-gap)) 0;
+}
+.tr-md .tr-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	gap: 10px;
+	margin: calc(12px * var(--reading-gap)) 0;
+}
+@media (max-width: 640px) {
+	.tr-md .tr-columns {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+.tr-md .tr-column,
+.tr-md .tr-card {
+	min-width: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+}
+.tr-md .tr-card {
+	background: var(--bg-raised);
+}
+.tr-md .tr-column-title,
+.tr-md .tr-card-title {
+	margin-bottom: 4px;
+	font-weight: 600;
+}
+.tr-md .tr-column-body > :first-child,
+.tr-md .tr-card-body > :first-child {
+	margin-top: 0;
+}
+.tr-md .tr-column-body > :last-child,
+.tr-md .tr-card-body > :last-child {
+	margin-bottom: 0;
+}
+
+.tr-md .tr-steps {
+	list-style: none;
+	margin: calc(10px * var(--reading-gap)) 0;
+	padding: 0;
+}
+.tr-md .tr-step {
+	display: flex;
+	gap: 8px;
+	margin: 4px 0;
+}
+.tr-md .tr-step-mark {
+	flex: none;
+	min-width: 3.2em;
+	font: 600 12.5px / 1.65 var(--font-mono);
+	color: var(--fg-faint);
+}
+.tr-md .tr-step[data-status="done"] .tr-step-mark {
+	color: var(--ok);
+}
+.tr-md .tr-step[data-status="failed"] .tr-step-mark {
+	color: var(--err);
+}
+.tr-md .tr-step-body {
+	min-width: 0;
+}
+.tr-md .tr-step-body > p {
+	margin: 0;
+}
+
+.tr-md .tr-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: calc(10px * var(--reading-gap)) 0;
+}
+.tr-md .tr-stat {
+	min-width: 120px;
+	padding: 8px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--bg-raised);
+}
+.tr-md .tr-stat-value {
+	font-weight: 650;
+	font-size: 1.05em;
+}
+.tr-md .tr-stat-before,
+.tr-md .tr-stat-arrow {
+	font-weight: 400;
+	color: var(--fg-faint);
+}
+.tr-md .tr-stat-delta {
+	font-weight: 500;
+	font-size: 0.85em;
+	color: var(--fg-muted);
+}
+.tr-md .tr-stat-label {
+	margin-top: 2px;
+	font-size: 0.85em;
+	color: var(--fg-muted);
+}
+
+.tr-md .tr-tree,
+.tr-md .tr-tree ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	font: calc(12.5px * var(--reading-scale)) / 1.7 var(--font-mono);
+}
+.tr-md .tr-tree {
+	margin: calc(10px * var(--reading-gap)) 0;
+}
+.tr-md .tr-tree ul {
+	margin-left: 0.6em;
+	padding-left: 1.1em;
+	border-left: 1px solid var(--border);
+}
+.tr-md .tr-tree li {
+	margin: 0;
+}
+.tr-md .tr-tree-node[data-dir] {
+	font-weight: 600;
+	color: var(--accent);
+}
+.tr-md .tr-tree-extra {
+	font-family: var(--font-ui);
+	color: var(--fg-muted);
+}
+
+.tr-md .tr-tag {
+	display: inline-block;
+	padding: 0 6px;
+	border-radius: 999px;
+	font: 600 11px / 1.6 var(--font-ui);
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	color: var(--tr-tone);
+	background: color-mix(in srgb, var(--tr-tone) 14%, transparent);
+}
+
+/* A file:line chip opens the file at that line. */
+.tr-md .tr-loc code {
+	color: inherit;
+}
+
+.tr-md .tr-embed img {
+	display: block;
+	height: auto;
+}
+.tr-md .tr-embed img[data-broken] {
+	display: inline;
+	color: var(--fg-muted);
+}
+.tr-md .tr-embed-page::before {
+	content: "↗ ";
+}
+
+/* An `svg` fence drawn: the code stays as the fallback until the drawing replaces it. The theme names the prompt
+ * gives drawings resolve here; `contain` keeps a drawing's own styles from reaching outside its box. */
+.tr-md .tr-svg[data-mounted] {
+	overflow: visible;
+	background: none;
+}
+.tr-md .tr-svg[data-mounted]::before,
+.tr-md .tr-svg[data-mounted] > pre,
+.tr-md .tr-svg[data-mounted] > .tr-copy {
+	display: none;
+}
+.tr-md .tr-svg-figure {
+	--muted: var(--fg-muted);
+	--surface: var(--bg-raised);
+	--success: var(--ok);
+	--warning: var(--warn);
+	--error: var(--err);
+	--c1: var(--accent);
+	--c2: #60a5fa;
+	--c3: var(--ok);
+	--c4: var(--warn);
+	--c5: #a78bfa;
+	--c6: #2dd4bf;
+	contain: layout paint;
+	overflow: hidden;
+	color: var(--fg);
+}
+.tr-md .tr-svg-figure svg {
+	display: block;
+	width: 100%;
+	height: auto;
+}

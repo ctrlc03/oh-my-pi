@@ -73,6 +73,7 @@ import { latestClear } from "./lib/context-clear";
 import { subscribeDraft } from "./lib/draft-bus";
 import { openDiagramFile, openSketch } from "./lib/diagram-store";
 import { diagramFileKind } from "./lib/diagrams";
+import { useSessionImages } from "./lib/use-session-images";
 import { adjacentRoom, IS_MAC, type ShortcutId, shortcutFires } from "./lib/shortcuts";
 import { ESCAPE_OWNERS, escapeLeavesFocus, setFocusMode, toggleFocusMode, useFocusMode } from "./lib/focus-mode";
 import { matchesMedia, useUiZoom } from "./lib/zoom";
@@ -831,11 +832,13 @@ function Session({
 		},
 		[agentIds],
 	);
+	const readImage = useSessionImages(companionClient, hostId);
 	const toolHost = useMemo<ToolRenderHost>(
 		() => ({
 			hasAgent,
 			openAgent,
-			openFile: hostId !== null ? path => openFile(path) : undefined,
+			openFile: hostId !== null ? (path, line) => openFile(path, line) : undefined,
+			readImage,
 			// Tool cards name paths as the agent wrote them: relative ones are relative to the session's folder.
 			showInCodemap: canCodemap
 				? path =>
@@ -844,7 +847,7 @@ function Session({
 						})
 				: undefined,
 		}),
-		[hasAgent, openAgent, hostId, canCodemap, cwd, openFile],
+		[hasAgent, openAgent, hostId, canCodemap, cwd, openFile, readImage],
 	);
 
 	// The live name first: the header carries the session file's title as of joining, so a rename would not show.

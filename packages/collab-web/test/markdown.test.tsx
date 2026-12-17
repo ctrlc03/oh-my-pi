@@ -106,6 +106,9 @@ const STREAM_DOCS = {
 	references: "See [the docs][d].\n\nMiddle.\n\n[d]: https://example.com\n\nAfter [d].",
 	whitespace: "a\n\n\u00a0\n\nb\n\n \n\nc\n\n\u00a0x\n\nd",
 	CRLF: "a\r\n\r\nb\r\n\r\nc",
+	"rich blocks":
+		":::note Heads up\nBody\n:::\n\n:::card One\na\n:::\n\n:::card Two\nb\n:::\n\nbetween\n\n::::tabs\n:::tab A\nx\n\ny\n:::\n::::\n\n:::steps\n- ✓ done\n- ○ next\n:::\n\nend",
+	embeds: 'Intro\n\n<img src="docs/a.png" alt="A">\n\ntext\n\n<iframe src="https://example.com"></iframe>\n\nend',
 };
 
 it.each(Object.entries(STREAM_DOCS))("matches one-shot rendering at each streamed prefix: %s", (_name, doc) => {
@@ -116,6 +119,73 @@ it.each(Object.entries(STREAM_DOCS))("matches one-shot rendering at each streame
 		expect(`<div class="tr-md">${streamed.html}</div>`).toBe(render(text));
 		prefix = streamed.prefix;
 	}
+});
+
+it("draws the blocks the system prompt asks for instead of their ::: source", () => {
+	// As a reply wrote it: the cards group and its cards share a fence length, and the cards are opened `::: card`.
+	const cards = render(
+		":::cards\n::: card lunar-sesh (C++, sessionrouter/lunar-sesh/)\nA **router**.\n:::\n::: card two\nB\n:::\n:::",
+	);
+	expect(cards).not.toContain(":::");
+	expect(cards).toContain('<div class="tr-cards">');
+	expect(cards.match(/<section class="tr-card">/g)).toHaveLength(2);
+	expect(cards).toContain('<div class="tr-card-title">lunar-sesh (C++, sessionrouter/lunar-sesh/)</div>');
+	expect(cards).toContain("<strong>router</strong>");
+
+	const callouts = render(
+		":::warning Mind it\nBody\n:::\n\n> [!TIP]\n> tip text\n\n<details><summary>Logs</summary>\n\nline\n</details>",
+	);
+	expect(callouts).toContain(
+		'<div class="tr-callout" data-tone="warning" data-kind="warning"><div class="tr-callout-head">Mind it</div>',
+	);
+	expect(callouts).toContain('data-tone="success" data-kind="tip"><div class="tr-callout-head">Tip</div>');
+	expect(callouts).toContain('<details class="tr-fold"><summary>Logs</summary>');
+
+	const tabs = render("::::tabs\n:::tab TS\nts\n:::\n:::tab Rust\nrs\n:::\n::::");
+	expect(tabs).toContain('aria-selected="true">TS</button>');
+	expect(tabs).toContain('aria-selected="false">Rust</button>');
+	expect(tabs).toContain('<div class="tr-tab-panel" role="tabpanel" data-tab="1" hidden><p>rs</p>');
+});
+
+it("draws steps by status, stats with their change, and trees with folders", () => {
+	const html = render(
+		":::steps\n- ✓ built\n- ✗ tests\n- ○ release\n:::\n\n:::stats\n- 8293 ms → 2176 ms · cold join\n- 11 · assets\n:::\n\n:::tree\n- src/\n  - a.ts\n- README.md\n:::",
+	);
+	expect(html).toContain(
+		'<li class="tr-step" data-status="done"><span class="tr-step-mark" aria-label="done">✓ 1.</span><div class="tr-step-body">built</div>',
+	);
+	expect(html).toContain('data-status="failed"');
+	expect(html).toContain('<span class="tr-stat-delta" data-sign="down">−74%</span>');
+	expect(html).toContain('<div class="tr-stat-label">cold join</div>');
+	expect(html).toContain('<span class="tr-tree-node" data-dir>src/</span>');
+	expect(html).toContain('<span class="tr-tree-node">README.md</span>');
+});
+
+it("shows an image alone on its line, reads a session file's later, links a page, and keeps other sources as text", () => {
+	const html = render(
+		'<img src="docs/arch.png" alt="Arch" width="50%">\n\n<img src="https://x.test/a.png" alt="r">\n\n<img src="javascript:alert(1)">\n\n<iframe src="https://example.com" title="Site"></iframe>',
+	);
+	expect(html).toContain('<img data-md-src="docs/arch.png" alt="Arch" style="width:50%">');
+	expect(html).toContain('<img src="https://x.test/a.png" alt="r" loading="lazy">');
+	expect(html).toContain("&lt;img src=&quot;javascript:alert(1)&quot;&gt;");
+	expect(html).not.toContain('src="javascript');
+	expect(html).toContain(
+		'<a class="tr-embed-page" href="https://example.com" target="_blank" rel="noopener">Site</a>',
+	);
+	expect(html).not.toContain("<iframe");
+});
+
+it("makes file:line references chips that open the file at the line, except inside a link's label", () => {
+	const html = render("See `src/foo.ts:42`, src/bar.rs:3 [INFERENCE] and [label src/x.ts:4](src/x.ts).");
+	expect(html).toContain('data-md-file="src/foo.ts" data-md-line="42"><code>src/foo.ts:42</code></a>');
+	expect(html).toContain('data-md-file="src/bar.rs" data-md-line="3">src/bar.rs:3</a>');
+	expect(html).toContain('<span class="tr-tag" data-tone="warning">inference</span>');
+	expect(html).toContain('data-md-file="src/x.ts">label src/x.ts:4</a>');
+});
+
+it("marks a closed svg fence for drawing and leaves an open one as code", () => {
+	expect(render("```svg\n<svg/>\n```")).toContain('class="tr-code tr-svg" data-svg=""');
+	expect(render("```svg\n<svg/>")).not.toContain("tr-svg");
 });
 
 it("freezes settled blocks, but invalidates them when text is rewritten", () => {

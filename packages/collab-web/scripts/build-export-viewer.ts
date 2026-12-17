@@ -55,6 +55,10 @@ export async function buildExportViewer(options: ExportViewerBuildOptions = {}):
 					build.onResolve({ filter: /^@oh-my-pi\/pi-utils\/marked$/ }, () => ({
 						path: path.join(collabDir, "src/export-markdown-bridge.ts"),
 					}));
+					// The pinned Markdown library predates the rich blocks' lexer: exports render plain Markdown.
+					build.onResolve({ filter: /^\.\/rich-blocks$/ }, () => ({
+						path: path.join(collabDir, "src/export-rich-blocks.ts"),
+					}));
 				},
 			},
 		],

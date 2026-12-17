@@ -7,8 +7,10 @@ import { createPortal } from "react-dom";
 import { type DiagramKind, diagramKindOf, isClosedFence } from "../../lib/diagrams";
 import { isRelativeLink, linkedFilePath } from "../../lib/file-viewer";
 import { escapeHtml } from "../../lib/format";
+import { sanitizeSvg } from "../../lib/svg-sanitize";
 import { DiagramFigure } from "../diagram/DiagramFigure";
 import { mathExtension } from "./math";
+import { richMarkdownExtensions } from "./rich-blocks";
 
 function unescapeHtml(raw: string): string {
 	const parseCodePoint = (value: number): string => {
@@ -75,7 +77,8 @@ function safeHref(href: string): string | null {
 const md = new Marked({
 	gfm: true,
 	renderer: {
-		// Raw HTML tokens (block + inline both arrive here) are escaped, never emitted.
+		// Raw HTML tokens (block + inline both arrive here) are escaped, never emitted. An `<img>` or `<iframe>` alone on
+		// its line never gets here: it is an embed (`rich-blocks.ts`), drawn as an image or a link.
 		html({ text }) {
 			const cleaned = text.replace(/<\/?(?:advisory|span|text)\b(?:\s[^>]*)?\s*\/?>/gi, "");
 			if (cleaned === "") return "";
@@ -87,15 +90,27 @@ const md = new Marked({
 			const code = `${text.replace(/\n$/, "")}\n`;
 			const cls = language ? ` class="language-${escapeHtml(language)}"` : "";
 			// A closed diagram fence gets a placeholder that `MarkdownBody` replaces with the rendered diagram.
-			const kind = isClosedFence(raw) ? diagramKindOf(language, text) : null;
-			const diagram = kind === null ? "" : ` tr-diagram" data-diagram="${kind}`;
+			const closed = isClosedFence(raw);
+			const kind = closed ? diagramKindOf(language, text) : null;
+			// A closed `svg` fence is drawn by `MarkdownBody` once it is in the page, its code kept as the fallback.
+			const diagram =
+				kind !== null
+					? ` tr-diagram" data-diagram="${kind}`
+					: closed && language.toLowerCase() === "svg"
+						? ` tr-svg" data-svg="`
+						: "";
 			return `<div class="tr-code${diagram}" data-lang="${escapeHtml(language || "text")}"><pre><code${cls}>${escaped ? code : escapeHtml(code)}</code></pre><button type="button" class="tr-copy" aria-label="Copy code"></button></div>\n`;
 		},
 		link({ href, title, tokens }) {
-			const inner = this.parser.parseInline(tokens);
+			// A file:line chip is a link of its own: inside a label it stays text.
+			const inner = this.parser.parseInline(
+				tokens.map(token =>
+					token.type === "location" ? ({ type: "text", raw: token.raw, text: token.raw } as Token) : token,
+				),
+			);
 			const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
 			// A file on the host (`[ROADMAP.md](ROADMAP.md)`): the page has no such address, so a click opens it through
-			// the session instead (`MarkdownFileLinks`) of loading the app's own origin.
+			// the session instead (`MarkdownFiles`) of loading the app's own origin.
 			if (isFileLink(href)) {
 				return `<a href="#" class="tr-file-link" data-md-file="${escapeHtml(href)}"${titleAttr}>${inner}</a>`;
 			}
@@ -114,6 +129,14 @@ const md = new Marked({
 	breaks: true,
 });
 md.use(mathExtension);
+// The HTML export viewer resolves `./rich-blocks` to a stand-in without them (scripts/build-export-viewer.ts).
+md.use({ extensions: richMarkdownExtensions(lexInline, isFileLink) });
+
+/** One line of inline Markdown as tokens, lexed by `md` with its extensions (a stat's value and label). */
+function lexInline(source: string): Token[] {
+	const first = md.lexer(source)[0];
+	return first?.type === "paragraph" ? (first.tokens ?? []) : [{ type: "text", raw: source, text: source } as Token];
+}
 
 function renderMarkdown(text: string): string {
 	try {
@@ -123,11 +146,33 @@ function renderMarkdown(text: string): string {
 	}
 }
 
+/** What a document's links and images can reach of the host's files. */
+export interface MarkdownFileAccess {
+	/** Opens the file a Markdown link names (its `href`, as the reply wrote it), at `line` for a `path:line` chip. */
+	open?(href: string, line?: number): void;
+	/**
+	 * Reads an image a reply names by its path in the session's folder (`<img src="docs/arch.png">`), for documents
+	 * that do not pass their own {@link ResolveImage}.
+	 */
+	readImage?: ResolveImage;
+}
+
 /**
- * Opens the file a Markdown link names (its `href`, as the reply wrote it). Given where replies can reach the host's
- * files (the session transcript); elsewhere a file link does nothing rather than load the app's own origin.
+ * The host's files as the session transcript reaches them; elsewhere a file link does nothing rather than load the
+ * app's own origin, and an image a document names by its path stays as its alt text.
  */
-export const MarkdownFileLinks = createContext<((href: string) => void) | undefined>(undefined);
+export const MarkdownFiles = createContext<MarkdownFileAccess | undefined>(undefined);
+
+/** Selects the tab `button` names in its `.tr-tabs` group: the one panel with its index shows. */
+function selectTab(button: HTMLElement): void {
+	const group = button.closest(".tr-tabs");
+	if (group === null) return;
+	const index = button.dataset.tab;
+	for (const tab of group.querySelectorAll<HTMLElement>(":scope > .tr-tab-bar > .tr-tab"))
+		tab.setAttribute("aria-selected", String(tab.dataset.tab === index));
+	for (const panel of group.querySelectorAll<HTMLElement>(":scope > .tr-tab-panel"))
+		panel.hidden = panel.dataset.tab !== index;
+}
 
 /**
  * Delegated handler for the copy buttons the `code` renderer emits. Marks the
@@ -167,15 +212,23 @@ export interface MarkdownProps {
  * closed diagram fence; once the markup is in the page, each placeholder gets a {@link DiagramFigure} portaled
  * into it, which draws the diagram and falls back to that same code block when it cannot.
  */
-function MarkdownBody({ html, resolveImage }: { html: string; resolveImage?: ResolveImage }): ReactNode {
+function MarkdownBody({ html, resolveImage: given }: { html: string; resolveImage?: ResolveImage }): ReactNode {
 	const root = useRef<HTMLDivElement>(null);
 	const [mounts, setMounts] = useState<readonly DiagramMount[]>([]);
-	const openLink = useContext(MarkdownFileLinks);
+	const files = useContext(MarkdownFiles);
+	const openLink = files?.open;
+	const resolveImage = given ?? files?.readImage;
 	const onClick = (e: MouseEvent<HTMLDivElement>): void => {
 		const link = (e.target as Element).closest<HTMLAnchorElement>("a[data-md-file]");
 		if (link) {
 			e.preventDefault();
-			openLink?.(link.dataset.mdFile ?? "");
+			const line = Number(link.dataset.mdLine);
+			openLink?.(link.dataset.mdFile ?? "", Number.isInteger(line) && line > 0 ? line : undefined);
+			return;
+		}
+		const tab = (e.target as Element).closest<HTMLElement>(".tr-tab");
+		if (tab) {
+			selectTab(tab);
 			return;
 		}
 		onCopyClick(e);
@@ -192,6 +245,16 @@ function MarkdownBody({ html, resolveImage }: { html: string; resolveImage?: Res
 			node.append(host);
 			node.dataset.mounted = "";
 			found.push({ kind, source: node.querySelector("code")?.textContent ?? "", host });
+		}
+		// An SVG drawing is rebuilt from an allowlist (`sanitizeSvg`); one that does not parse stays as its code.
+		for (const node of root.current?.querySelectorAll<HTMLElement>(".tr-svg[data-svg]:not([data-mounted])") ?? []) {
+			const svg = sanitizeSvg(node.querySelector("code")?.textContent ?? "");
+			if (svg === null) continue;
+			const figure = document.createElement("div");
+			figure.className = "tr-svg-figure";
+			figure.append(svg);
+			node.append(figure);
+			node.dataset.mounted = "";
 		}
 		setMounts(prev => (prev.length === 0 && found.length === 0 ? prev : found));
 	}, [html]);
@@ -249,6 +312,11 @@ const MATH_OPENER_LINE = /^ {0,3}(?:\$\$|\\\[)[ \t]*$/m;
 /** A whitespace-only line from the sticky offset, capturing its terminator ("\n", or "" at end of text). */
 const WHITESPACE_LINE = /[^\S\n]*(\n|$)/y;
 
+/** A group of `:::tab`/`column`/`card` blocks written without their group: a sibling appended after blank lines joins it. */
+function mayGainMember(token: Token | undefined): boolean {
+	return token?.type === "directive" && (token as { implicit?: boolean }).implicit === true;
+}
+
 /**
  * Number of leading `tokens` (lexed from `src`) that end on a stable block
  * boundary: a blank-line break that no append to `src` can move, so that
@@ -276,7 +344,9 @@ function stableTokenCount(src: string, tokens: readonly Token[]): { count: numbe
 				next !== 0x20 &&
 				next !== 0x0a &&
 				WHITESPACE_LINE.exec(src) === null &&
-				(prev?.type !== "list" || !listMayContinueAt(src, tokenEnd, prev.raw))
+				(prev?.type !== "list" || !listMayContinueAt(src, tokenEnd, prev.raw)) &&
+				!mayGainMember(tokens[i]) &&
+				!mayGainMember(prev)
 			) {
 				count = i + 1;
 				end = tokenEnd;

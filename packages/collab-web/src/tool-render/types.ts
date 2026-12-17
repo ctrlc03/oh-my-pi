@@ -44,8 +44,13 @@ export interface ToolRenderHost {
 	hasAgent?(id: string): boolean;
 	/** Open the sub-session/transcript view for an agent id. */
 	openAgent?(id: string): void;
-	/** Open a read-only viewer for a project file; absent where the host cannot read files. */
-	openFile?(path: string): void;
+	/** Open a read-only viewer for a project file, at `line` when given; absent where the host cannot read files. */
+	openFile?(path: string, line?: number): void;
+	/**
+	 * An image file of the session's folder (a path as a reply wrote it) as a URL the page can show, or null when it is
+	 * not an image or cannot be read; absent where the host cannot read files.
+	 */
+	readImage?(path: string): Promise<string | null>;
 	/** Open the project code map centred on a file; absent where the host has no code map. */
 	showInCodemap?(path: string): void;
 }

@@ -60,10 +60,12 @@ runs:
         mkdir -p "$dest"
         unzip -o -q "$zip" -d "$dest"
         rm -f "$zip"
-        # The files the build leaves for scripts/build-collab-binary.ts: one addon per ISA variant
-        # on x64, one addon otherwise, and the generated bindings next to them.
+        # The files the build leaves for scripts/build-collab-binary.ts: the generated bindings and
+        # one addon per target. Trees before upstream 19.5 built one addon per x64 ISA variant
+        # instead (pi_natives.<target>-<variant>.node); later ones ignore the variant and always
+        # write pi_natives.<target>.node, which is what their artifacts hold.
         expected=(index.js index.d.ts)
-        if [ -z "$X64_VARIANTS" ]; then
+        if [ -z "$X64_VARIANTS" ] || [ -s "$dest/pi_natives.$TARGET.node" ]; then
           expected+=("pi_natives.$TARGET.node")
         else
           for variant in $X64_VARIANTS; do expected+=("pi_natives.$TARGET-$variant.node"); done

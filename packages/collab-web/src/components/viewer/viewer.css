@@ -163,12 +163,6 @@
 	height: auto;
 }
 
-/* A relative image that could not be read stays as its alt text. */
-.sh-md-preview .tr-md img[data-broken] {
-	display: inline;
-	color: var(--fg-muted);
-}
-
 /* The Source / Preview / Split switch. */
 .sh-view-modes {
 	flex: none;

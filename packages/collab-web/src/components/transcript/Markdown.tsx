@@ -175,13 +175,13 @@ export interface MarkdownFileAccess {
  */
 export const MarkdownFiles = createContext<MarkdownFileAccess | undefined>(undefined);
 
-/** Puts `img`'s alt text where a web image that failed to load was; an image of the session's folder is left alone. */
+/** Puts `img`'s alt text where an image that could not be loaded or read was. */
 function replaceBrokenImage(img: HTMLImageElement): void {
-	if (img.hasAttribute("data-md-src") || !img.isConnected) return;
+	if (!img.isConnected) return;
 	const note = document.createElement("span");
 	note.className = "tr-img-broken";
 	note.textContent = img.alt.trim() || "Image";
-	note.title = `Could not load ${img.src}`;
+	note.title = `Could not load ${img.dataset.mdSrc ?? img.src}`;
 	img.replaceWith(note);
 }
 
@@ -262,10 +262,9 @@ function MarkdownBody({ html, resolveImage: given }: { html: string; resolveImag
 		}
 		onCopyClick(e);
 	};
-	// A web image that fails to load (gone, blocked) is replaced by its alt text: browsers draw a broken image as an
-	// icon, or squeeze the alt text into the size the reply gave the picture. Images of the session's folder keep
-	// their own `data-broken` handling. A layout effect: it is attached in the same task the markup is put in, before
-	// a load (a host that does not resolve fails at once) can report its error.
+	// An image that fails to load (gone, blocked) is replaced by its alt text: browsers draw a broken image as an
+	// icon, or squeeze the alt text into the size the reply gave the picture. A layout effect: it is attached in the
+	// same task the markup is put in, before a load (a host that does not resolve fails at once) can report its error.
 	useLayoutEffect(() => {
 		const node = root.current;
 		if (node === null) return;
@@ -318,11 +317,11 @@ function MarkdownBody({ html, resolveImage: given }: { html: string; resolveImag
 			void resolveImage(img.dataset.mdSrc ?? "").then(
 				url => {
 					if (!live) return;
-					if (url === null) img.dataset.broken = "";
+					if (url === null) replaceBrokenImage(img);
 					else img.src = url;
 				},
 				() => {
-					if (live) img.dataset.broken = "";
+					if (live) replaceBrokenImage(img);
 				},
 			);
 		});

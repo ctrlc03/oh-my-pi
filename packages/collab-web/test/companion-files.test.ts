@@ -28,6 +28,7 @@ beforeAll(async () => {
 	plain = path.join(tmp, "plain");
 	await Promise.all([repo, outside, plain].map(dir => fs.mkdir(dir)));
 	await fs.writeFile(path.join(outside, "secret.txt"), "secret\n");
+	await fs.writeFile(path.join(outside, "diagram.svg"), "<svg/>\n");
 
 	await fs.mkdir(path.join(repo, "src"));
 	await fs.writeFile(path.join(repo, ".gitignore"), "ignored.log\nbuild/\n");
@@ -225,6 +226,16 @@ describe("readRepoFile version and writable", () => {
 		expect(big.writable).toBe(false);
 		expect((await readRepoFile(repo, "src/main.ts", true)).writable).toBe(false);
 		expect((await readRepoFile(repo, ".git/HEAD", false)).writable).toBe(false);
+	});
+
+	it("reads an image outside the repository, under its absolute path and never writable; nothing else outside", async () => {
+		const image = path.join(outside, "diagram.svg");
+		const read = await readRepoFile(repo, image, false);
+		expect(read).toMatchObject({ path: image, text: "<svg/>\n", writable: false });
+		await expect(readRepoFile(repo, image, true)).rejects.toThrow("outside the repository");
+		await expect(readRepoFile(repo, path.join(outside, "secret.txt"), false)).rejects.toThrow(
+			"outside the repository",
+		);
 	});
 
 	it("is not writable when the file is read-only for the companion", async () => {

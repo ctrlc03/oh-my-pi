@@ -2505,7 +2505,7 @@ room.onFrame = (frame, fromPeer) => {
 				return {
 					t: "file-chunk",
 					reqId: frame.reqId,
-					...(await readFileChunk(session.cwd, frame.path, frame.offset)),
+					...(await readFileChunk(session.cwd, frame.path, frame.offset, session.sandboxed === true)),
 				};
 			});
 			return;

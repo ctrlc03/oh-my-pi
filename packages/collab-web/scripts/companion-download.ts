@@ -8,7 +8,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { FileChunk } from "../src/lib/companion";
-import { checkPathText, repoScope, resolveInScope } from "./companion-git";
+import { checkPathText, repoScope, resolveReadable } from "./companion-git";
 
 /** Raw bytes per frame; base64 makes it ~5.3 MB, far under the relay's 16 MB cap. */
 export const DOWNLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
@@ -74,14 +74,21 @@ export function chunkSpan(size: number, offset: number): { length: number; done:
 
 /**
  * The chunk of `input` (absolute, or relative to `cwd`) starting at `offset`.
- * @throws when the path leaves the session's repository, is not a regular file, or is over the size cap.
+ * @throws when the path leaves the session's repository (except an image, outside a sandboxed session), is not a
+ * regular file, or is over the size cap.
  */
-export async function readFileChunk(cwd: string, input: string, offset: unknown): Promise<FileChunk> {
+export async function readFileChunk(
+	cwd: string,
+	input: string,
+	offset: unknown,
+	sandboxed: boolean,
+): Promise<FileChunk> {
 	checkPathText(input);
 	if (typeof offset !== "number") throw new Error("invalid offset");
 	const scope = await repoScope(cwd);
-	const real = await resolveInScope(cwd, scope, input);
-	if (real === null) throw new Error("file not found");
+	const readable = await resolveReadable(cwd, scope, input, sandboxed);
+	if (readable === null) throw new Error("file not found");
+	const { real } = readable;
 	const stat = await fs.stat(real);
 	if (!stat.isFile()) throw new Error("not a regular file");
 	if (stat.size > DOWNLOAD_MAX_BYTES) throw new Error("file is larger than 100 MB");

@@ -20,6 +20,8 @@ beforeAll(async () => {
 	session = path.join(root, "session");
 	await fs.mkdir(path.join(session, "src"), { recursive: true });
 	await fs.writeFile(path.join(root, "secret.txt"), "outside");
+	await fs.writeFile(path.join(root, "shot.png"), "png bytes");
+	await fs.symlink(path.join(root, "secret.txt"), path.join(root, "disguised.png"));
 	await fs.writeFile(path.join(session, "src", "note.md"), "hello");
 	await fs.writeFile(path.join(session, "empty.bin"), "");
 	await fs.symlink(path.join(root, "secret.txt"), path.join(session, "leak.txt"));
@@ -69,7 +71,7 @@ describe("mimeOf", () => {
 
 describe("readFileChunk", () => {
 	it("serves a small file whole, by relative or absolute path", async () => {
-		const chunk = await readFileChunk(session, "src/note.md", 0);
+		const chunk = await readFileChunk(session, "src/note.md", 0, false);
 		expect(chunk).toEqual({
 			name: "note.md",
 			size: 5,
@@ -78,46 +80,55 @@ describe("readFileChunk", () => {
 			data: Buffer.from("hello").toString("base64"),
 			done: true,
 		});
-		expect((await readFileChunk(session, path.join(session, "src", "note.md"), 0)).data).toBe(chunk.data);
+		expect((await readFileChunk(session, path.join(session, "src", "note.md"), 0, false)).data).toBe(chunk.data);
 	});
 
 	it("serves an empty file as one done chunk", async () => {
-		expect(await readFileChunk(session, "empty.bin", 0)).toMatchObject({ size: 0, data: "", done: true });
+		expect(await readFileChunk(session, "empty.bin", 0, false)).toMatchObject({ size: 0, data: "", done: true });
 	});
 
 	it("serves a file larger than a chunk in two chunks that join to its size", async () => {
-		const first = await readFileChunk(session, "two-chunks.bin", 0);
+		const first = await readFileChunk(session, "two-chunks.bin", 0, false);
 		expect(first.done).toBe(false);
 		expect(Buffer.from(first.data, "base64").length).toBe(DOWNLOAD_CHUNK_BYTES);
-		const second = await readFileChunk(session, "two-chunks.bin", DOWNLOAD_CHUNK_BYTES);
+		const second = await readFileChunk(session, "two-chunks.bin", DOWNLOAD_CHUNK_BYTES, false);
 		expect(second.done).toBe(true);
 		expect(second.size).toBe(DOWNLOAD_CHUNK_BYTES + 10);
 		expect(Buffer.from(second.data, "base64").length).toBe(10);
 	});
 
 	it("follows a symlink that stays inside the session", async () => {
-		expect((await readFileChunk(session, "alias.md", 0)).name).toBe("note.md");
+		expect((await readFileChunk(session, "alias.md", 0, false)).name).toBe("note.md");
 	});
 
 	it("refuses a symlink that leads outside the session", async () => {
-		await expect(readFileChunk(session, "leak.txt", 0)).rejects.toThrow("outside");
+		await expect(readFileChunk(session, "leak.txt", 0, false)).rejects.toThrow("outside");
 	});
 
 	it("refuses paths that climb or point outside the session", async () => {
-		await expect(readFileChunk(session, "../secret.txt", 0)).rejects.toThrow("outside");
-		await expect(readFileChunk(session, path.join(root, "secret.txt"), 0)).rejects.toThrow("outside");
+		await expect(readFileChunk(session, "../secret.txt", 0, false)).rejects.toThrow("outside");
+		await expect(readFileChunk(session, path.join(root, "secret.txt"), 0, false)).rejects.toThrow("outside");
+	});
+
+	it("serves an image outside the session, as a reply embeds it, but not to a sandboxed session", async () => {
+		const outside = path.join(root, "shot.png");
+		for (const input of [outside, "../shot.png"])
+			expect(await readFileChunk(session, input, 0, false)).toMatchObject({ name: "shot.png", mime: "image/png" });
+		await expect(readFileChunk(session, outside, 0, true)).rejects.toThrow("outside");
+		// Judged by the file the path resolves to: a link named like an image to another file stays refused.
+		await expect(readFileChunk(session, path.join(root, "disguised.png"), 0, false)).rejects.toThrow("outside");
 	});
 
 	it("refuses missing files, directories and bad input", async () => {
-		await expect(readFileChunk(session, "nope.txt", 0)).rejects.toThrow("file not found");
-		await expect(readFileChunk(session, "src", 0)).rejects.toThrow("not a regular file");
-		await expect(readFileChunk(session, "", 0)).rejects.toThrow("invalid path");
-		await expect(readFileChunk(session, "src/note.md", "0")).rejects.toThrow("invalid offset");
-		await expect(readFileChunk(session, "src/note.md", 5)).rejects.toThrow("invalid offset");
+		await expect(readFileChunk(session, "nope.txt", 0, false)).rejects.toThrow("file not found");
+		await expect(readFileChunk(session, "src", 0, false)).rejects.toThrow("not a regular file");
+		await expect(readFileChunk(session, "", 0, false)).rejects.toThrow("invalid path");
+		await expect(readFileChunk(session, "src/note.md", "0", false)).rejects.toThrow("invalid offset");
+		await expect(readFileChunk(session, "src/note.md", 5, false)).rejects.toThrow("invalid offset");
 	});
 
 	it("refuses a file over 100 MB", async () => {
-		await expect(readFileChunk(session, "huge.bin", 0)).rejects.toThrow("larger than 100 MB");
+		await expect(readFileChunk(session, "huge.bin", 0, false)).rejects.toThrow("larger than 100 MB");
 	});
 });
 

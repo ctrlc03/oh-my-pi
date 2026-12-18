@@ -5,12 +5,15 @@
  * `--no-optional-locks` (never touch the index of a repo omp is working in), a
  * timeout, and an output cap; writes (see ./companion-gitflow) drop the lock
  * flag and get a longer timeout. Paths from the device are confined to the
- * repository root (the cwd outside a repository) after symlink resolution.
+ * repository root (the cwd outside a repository) after symlink resolution;
+ * only the `file` and `file-download` reads may also reach images elsewhere
+ * ({@link resolveReadable}).
  */
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { FileContent, GitCommit, GitFileChange, GitSnapshot } from "../src/lib/companion";
+import { viewerKind } from "../src/lib/file-viewer";
 
 const GIT_TIMEOUT_MS = 15_000;
 /** Writes (commit hooks, worktree checkout) may run longer than reads. */
@@ -161,15 +164,39 @@ export async function repoScope(cwd: string): Promise<RepoScope> {
  * @throws when it resolves outside the scope.
  */
 export async function resolveInScope(cwd: string, scope: RepoScope, input: string): Promise<string | null> {
+	const readable = await resolveReadable(cwd, scope, input, true);
+	return readable === null ? null : readable.real;
+}
+
+/** A path {@link resolveReadable} lets the device read. */
+export interface ReadablePath {
+	/** Symlink-resolved. */
+	real: string;
+	/** Outside the scope: an image only, never written. */
+	outside: boolean;
+}
+
+/**
+ * {@link resolveInScope}, except that an image outside the scope (by the resolved file's extension, so a link named
+ * `x.png` to another file does not count) is readable too, unless the session is sandboxed. Replies embed the
+ * screenshots they took wherever they saved them (`/tmp/shots/after.png`, a sibling folder), as the terminal shows them.
+ * @throws when it resolves outside the scope and is not such an image.
+ */
+export async function resolveReadable(
+	cwd: string,
+	scope: RepoScope,
+	input: string,
+	sandboxed: boolean,
+): Promise<ReadablePath | null> {
 	let real: string;
 	try {
 		real = await fs.realpath(path.resolve(cwd, input));
 	} catch {
 		return null;
 	}
-	if (!isInside(scope.base, real))
-		throw new Error(scope.root ? "path is outside the repository" : "path is outside the session directory");
-	return real;
+	if (isInside(scope.base, real)) return { real, outside: false };
+	if (!sandboxed && viewerKind(real) === "image") return { real, outside: true };
+	throw new Error(scope.root ? "path is outside the repository" : "path is outside the session directory");
 }
 
 /** Decode UTF-8 that may end mid-character because the bytes were cut. */
@@ -362,8 +389,9 @@ export async function gitDiff(
 export async function readRepoFile(cwd: string, input: string, sandboxed: boolean): Promise<FileContent> {
 	checkPathText(input);
 	const scope = await repoScope(cwd);
-	const real = await resolveInScope(cwd, scope, input);
-	if (real === null) throw new Error("file not found");
+	const readable = await resolveReadable(cwd, scope, input, sandboxed);
+	if (readable === null) throw new Error("file not found");
+	const { real, outside } = readable;
 	const stat = await fs.stat(real);
 	if (!stat.isFile()) throw new Error("not a regular file");
 	const truncated = stat.size > FILE_BYTES;
@@ -373,13 +401,14 @@ export async function readRepoFile(cwd: string, input: string, sandboxed: boolea
 		text !== null &&
 		!truncated &&
 		!sandboxed &&
+		!outside &&
 		!isGitInternal(scope.base, real) &&
 		(await fs.access(real, fs.constants.W_OK).then(
 			() => true,
 			() => false,
 		));
 	return {
-		path: path.relative(scope.base, real) || path.basename(real),
+		path: outside ? real : path.relative(scope.base, real) || path.basename(real),
 		size: stat.size,
 		text,
 		truncated: truncated && text !== null,

@@ -149,6 +149,16 @@ it("draws the blocks the system prompt asks for instead of their ::: source", ()
 	expect(tabs).toContain('<div class="tr-tab-panel" role="tabpanel" data-tab="1" hidden><p>rs</p>');
 });
 
+it("draws columns a reply opened with two colons (`::column`) inside `:::columns`", () => {
+	const html = render(
+		":::columns\n::column Product\n- **Desktop browsers only**\n:::\n::column Operations\n- One hot key\n:::\n:::\n\nafter",
+	);
+	expect(html).not.toContain("::column");
+	expect(html.match(/<section class="tr-column">/g)).toHaveLength(2);
+	expect(html).toContain('<div class="tr-column-title">Operations</div>');
+	expect(html).toContain("<p>after</p>");
+});
+
 it("draws steps by status, stats with their change, and trees with folders", () => {
 	const html = render(
 		":::steps\n- ✓ built\n- ✗ tests\n- ○ release\n:::\n\n:::stats\n- 8293 ms → 2176 ms · cold join\n- 11 · assets\n:::\n\n:::tree\n- src/\n  - a.ts\n- README.md\n:::",

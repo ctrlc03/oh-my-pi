@@ -34,6 +34,17 @@ describe("directive grammar", () => {
 		expect(rows(pandoc)).toEqual([" A", "alpha", "", " B", "beta", "", "after"]);
 	});
 
+	it("reads two-colon member openers inside their group, as models write them, and nowhere else", () => {
+		const written = ":::columns\n::column Pros\n- simple\n:::\n::column Cons\n- slower\n:::\n:::\nafter";
+		expect(shape(lexMarkdown(written))).toEqual([
+			{ columns: [{ "column Pros": ["list: - simple"] }, { "column Cons": ["list: - slower"] }] },
+			"paragraph: after",
+		]);
+		// Outside a group, or a name that is not the group's member, it stays text.
+		expect(shape(lexMarkdown("::column Pros\ntext"))).toEqual(["paragraph: ::column Pros\ntext"]);
+		expect(shape(lexMarkdown(":::columns\n::tab A\nx\n:::"))).toEqual([{ columns: ["paragraph: ::tab A\nx"] }]);
+	});
+
 	it("keeps colon lines inside fenced or indented code in the body as code", () => {
 		expect(shape(lexMarkdown(":::note\n```md\n:::\n```\n:::\nafter"))).toEqual([
 			{ note: ["code: ```md\n:::\n```"] },

@@ -114,7 +114,8 @@ export function contentSecurityPolicy(indexHtml: string): string {
 		"default-src 'none'",
 		`script-src 'self' 'wasm-unsafe-eval' ${hashes.join(" ")}`.trimEnd(),
 		"style-src 'self' 'unsafe-inline'",
-		"img-src 'self' data: blob: https://assets.petdex.dev",
+		// Replies show images from the web (`![x](https://…)`, `<img src="https://…">`), as the hosted app does.
+		"img-src 'self' data: blob: https:",
 		"font-src 'self' data: https://esm.sh",
 		"connect-src 'self' ws: wss: https://petdex.dev",
 		"worker-src 'self' blob:",

@@ -135,6 +135,12 @@ export function isDirective(token: Token | undefined): token is DirectiveToken {
 const OPENER = /^ {0,3}(:{3,})[ \t]*([A-Za-z][A-Za-z0-9-]*)(?![A-Za-z0-9-])(?=[ \t[]|$)(.*)$/;
 const OPENERS = /^ {0,3}:{3,}[ \t]*([A-Za-z][A-Za-z0-9-]*)(?![A-Za-z0-9-])(?=[ \t[]|$)/gm;
 const CLOSER = /^ {0,3}(:{3,})[ \t]*$/;
+/**
+ * A member opener written with two colons (`::column Pros`) directly in its group's body. Models write
+ * `:::columns` / `::column A` … `:::` / `:::` often enough that the intent is plain: read it as a member opener.
+ * Nowhere else is a two-colon line a directive.
+ */
+const SHORT_OPENER = /^ {0,3}::([A-Za-z][A-Za-z0-9-]*)(?![A-Za-z0-9-])(?=[ \t[]|$)(.*)$/;
 const FENCE_OPENER = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/;
 /** The first non-space character of a line within 3 columns of indent. */
 const LEAD = /^ {0,3}(\S)/;
@@ -191,9 +197,11 @@ function closedIndex(open: readonly number[], colons: number): number {
  * Where the directive opened with `colons` colons, whose body starts at `pos`,
  * ends: the closer rules applied to the lines of its container from there.
  * Openers inside the body nest (out-of-vocabulary names too, so their closer
- * stays theirs); colon lines inside fenced code are code.
+ * stays theirs); colon lines inside fenced code are code. In a group's body
+ * (`member` is its member name), a two-colon opener of that member directly
+ * in the body ({@link SHORT_OPENER}) nests as if written with the group's colons.
  */
-function directiveExtent(src: string, pos: number, colons: number): Extent {
+function directiveExtent(src: string, pos: number, colons: number, member?: DirectiveName): Extent {
 	const open = [colons];
 	let fence: Fence | undefined;
 	while (pos < src.length) {
@@ -213,6 +221,7 @@ function directiveExtent(src: string, pos: number, colons: number): Extent {
 				} else {
 					const opener = OPENER.exec(line);
 					if (opener) open.push(opener[1]!.length);
+					else if (member && open.length === 1 && isShortMember(line, member)) open.push(colons);
 				}
 			} else if (lead === "`" || lead === "~") fence = fenceOpener(line);
 		}
@@ -230,16 +239,38 @@ interface Opener {
 	readonly bodyStart: number;
 }
 
-/** The opener `src` starts with, when its name is in the vocabulary. */
-function openerAt(src: string): Opener | undefined {
+/** Whether `line` is a two-colon opener of `member` ({@link SHORT_OPENER}). */
+function isShortMember(line: string, member: DirectiveName): boolean {
+	const match = SHORT_OPENER.exec(line);
+	return match !== null && directiveName(match[1]!) === member;
+}
+
+/**
+ * The opener `src` starts with, when its name is in the vocabulary; with `member`, also a two-colon opener of that
+ * member ({@link SHORT_OPENER}), which counts as two colons so the group's `:::` closer closes it.
+ */
+function openerAt(src: string, member?: DirectiveName): Opener | undefined {
 	const end = lineEnd(src, 0);
-	const match = OPENER.exec(src.slice(0, end));
-	if (!match) return undefined;
-	const name = directiveName(match[2]!);
+	const line = src.slice(0, end);
+	const match = OPENER.exec(line);
+	let name: DirectiveName | undefined;
+	let colons: number;
+	let rawTitle: string;
+	if (match) {
+		name = directiveName(match[2]!);
+		colons = match[1]!.length;
+		rawTitle = match[3]!;
+	} else {
+		const short = member ? SHORT_OPENER.exec(line) : null;
+		if (!short || directiveName(short[1]!) !== member) return undefined;
+		name = member;
+		colons = 2;
+		rawTitle = short[2]!;
+	}
 	if (!name) return undefined;
-	let title = match[3]!.trim();
+	let title = rawTitle.trim();
 	if (title.startsWith("[") && title.endsWith("]")) title = title.slice(1, -1).trim();
-	return { name, colons: match[1]!.length, title, bodyStart: nextLine(src, end) };
+	return { name, colons, title, bodyStart: nextLine(src, end) };
 }
 
 /** On the body of a group block: the member name whose blocks there form no group of their own. */
@@ -275,7 +306,7 @@ function makeDirective(
 
 /** The directive `src` starts with, opened by `opener`. */
 function directiveFrom(lexer: Lexer, src: string, opener: Opener): DirectiveToken {
-	const extent = directiveExtent(src, opener.bodyStart, opener.colons);
+	const extent = directiveExtent(src, opener.bodyStart, opener.colons, GROUP_MEMBER[opener.name]);
 	return makeDirective(
 		lexer,
 		opener.name,
@@ -337,7 +368,7 @@ export const directiveExtension: TokenizerAndRendererExtension = {
 	},
 	tokenizer(this: TokenizerThis, src, tokens) {
 		if (!/^ {0,3}:/.test(src)) return undefined;
-		const opener = openerAt(src);
+		const opener = openerAt(src, (tokens as GroupBody)[kGroupMember]);
 		if (!opener) return undefined;
 		const token = directiveFrom(this.lexer, src, opener);
 		if (MEMBER_GROUP[token.name] && (tokens as GroupBody)[kGroupMember] !== token.name) {

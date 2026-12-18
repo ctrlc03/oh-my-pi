@@ -2113,6 +2113,15 @@
 	display: block;
 	height: auto;
 }
+/* A web image that could not be loaded: its alt text in a quiet frame. */
+.tr-md .tr-img-broken {
+	display: inline-block;
+	padding: 1px 8px;
+	border: 1px dashed var(--border-strong);
+	border-radius: var(--radius-sm);
+	color: var(--fg-muted);
+	font-size: 0.9em;
+}
 .tr-md .tr-embed img[data-broken] {
 	display: inline;
 	color: var(--fg-muted);

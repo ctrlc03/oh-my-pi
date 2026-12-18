@@ -175,6 +175,16 @@ export interface MarkdownFileAccess {
  */
 export const MarkdownFiles = createContext<MarkdownFileAccess | undefined>(undefined);
 
+/** Puts `img`'s alt text where a web image that failed to load was; an image of the session's folder is left alone. */
+function replaceBrokenImage(img: HTMLImageElement): void {
+	if (img.hasAttribute("data-md-src") || !img.isConnected) return;
+	const note = document.createElement("span");
+	note.className = "tr-img-broken";
+	note.textContent = img.alt.trim() || "Image";
+	note.title = `Could not load ${img.src}`;
+	img.replaceWith(note);
+}
+
 /** Selects the tab `button` names in its `.tr-tabs` group: the one panel with its index shows. */
 function selectTab(button: HTMLElement): void {
 	const group = button.closest(".tr-tabs");
@@ -252,6 +262,19 @@ function MarkdownBody({ html, resolveImage: given }: { html: string; resolveImag
 		}
 		onCopyClick(e);
 	};
+	// A web image that fails to load (gone, blocked) is replaced by its alt text: browsers draw a broken image as an
+	// icon, or squeeze the alt text into the size the reply gave the picture. Images of the session's folder keep
+	// their own `data-broken` handling. A layout effect: it is attached in the same task the markup is put in, before
+	// a load (a host that does not resolve fails at once) can report its error.
+	useLayoutEffect(() => {
+		const node = root.current;
+		if (node === null) return;
+		const onError = (event: Event): void => {
+			if (event.target instanceof HTMLImageElement) replaceBrokenImage(event.target);
+		};
+		node.addEventListener("error", onError, true);
+		return () => node.removeEventListener("error", onError, true);
+	}, []);
 	// React re-applies `innerHTML` whenever this object changes identity, which would wipe the portal hosts
 	// appended below on the re-render `setMounts` triggers.
 	const inner = useMemo(() => ({ __html: html }), [html]);

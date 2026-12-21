@@ -441,8 +441,11 @@ const sandboxOverlayPath = path.join(configDir, "agent", "collab-companion-sandb
 const ompBin =
 	process.env.OMP_BIN ||
 	(isCompiled ? process.execPath : Bun.which("omp") || path.join(os.homedir(), ".bun", "bin", "omp"));
-/** How long `start` waits for the new omp to appear in `omp collab list`. */
-const START_WAIT_MS = 45_000;
+/**
+ * How long `start` waits for the new omp to appear in `omp collab list`. Resuming a session of a few hundred MB takes
+ * omp most of a minute just to load it; a start whose process ended still fails at once (`launchEnded`).
+ */
+const START_WAIT_MS = 180_000;
 const START_POLL_MS = 1_000;
 /** Starts in one folder run one at a time: each waits for "the new host in this folder" to appear. */
 const startLock = createKeyedLock();

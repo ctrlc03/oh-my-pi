@@ -91,8 +91,11 @@ const REQUEST_TIMEOUT_MS = 15_000;
 /** Terminal output held for a terminal that is not watched yet: frames per terminal, and terminals. */
 const TERMINAL_BACKLOG_FRAMES = 256;
 const TERMINAL_BACKLOG_IDS = 8;
-/** Starting a session waits for omp to boot and publish its room. */
-const START_TIMEOUT_MS = 60_000;
+/**
+ * Starting (or waking) a session waits for omp to boot and publish its room: the companion allows it 3 minutes, as a
+ * session of a few hundred MB takes most of a minute to load.
+ */
+const START_TIMEOUT_MS = 200_000;
 /** A worktree start also waits for the checkout (up to 60s), its setup script (up to 5 minutes) and omp's boot. */
 const WORKTREE_START_TIMEOUT_MS = 420_000;
 /** Hibernating waits for omp to shut down (the companion allows it 60 seconds) after the session's lock and two listings. */

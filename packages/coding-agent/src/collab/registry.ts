@@ -145,6 +145,63 @@ export function sessionTodoSummary(session: {
 	return summary;
 }
 
+/** Longest tool name an activity carries. */
+export const MAX_ACTIVITY_NAME_CHARS = 64;
+/** Longest tool intent or streamed reply line an activity carries. */
+export const MAX_ACTIVITY_TEXT_CHARS = 160;
+/** Most finished steps an activity carries. */
+export const MAX_ACTIVITY_RECENT = 5;
+
+/** What a session is doing: the running turn and tool, and its last few steps. */
+export interface CollabActivity {
+	/** When the running turn began (epoch ms); absent between turns. */
+	turnStartedAt?: number;
+	/** The tool running now (the most recently started one still running), with the intent the model gave it. */
+	tool?: { name: string; intent?: string; startedAt: number };
+	/** First line of the reply being streamed (at most 160 chars) while no tool runs; absent otherwise. */
+	text?: string;
+	/** Subagents currently running for this session; absent or 0 when none. */
+	subagents?: number;
+	/** The last finished tool steps, oldest first, at most 5. */
+	recent?: { name: string; intent?: string; ok: boolean; at: number }[];
+}
+
+/** `value` as one line of at most `max` characters: control characters and whitespace runs become single spaces. */
+export function activityLine(value: string, max: number): string {
+	const line = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
+	return line.length > max ? line.slice(0, max) : line;
+}
+
+/** The activity with every string bounded to its wire limit and `recent` cut to its newest steps. */
+function boundActivity(activity: CollabActivity): CollabActivity {
+	const name = (value: string) => activityLine(value, MAX_ACTIVITY_NAME_CHARS);
+	const text = (value: string) => activityLine(value, MAX_ACTIVITY_TEXT_CHARS);
+	const { tool, text: reply, recent, ...rest } = activity;
+	return {
+		...rest,
+		...(tool
+			? {
+					tool: {
+						name: name(tool.name),
+						...(tool.intent === undefined ? {} : { intent: text(tool.intent) }),
+						startedAt: tool.startedAt,
+					},
+				}
+			: {}),
+		...(reply === undefined ? {} : { text: text(reply) }),
+		...(recent
+			? {
+					recent: recent.slice(-MAX_ACTIVITY_RECENT).map(step => ({
+						name: name(step.name),
+						...(step.intent === undefined ? {} : { intent: text(step.intent) }),
+						ok: step.ok,
+						at: step.at,
+					})),
+				}
+			: {}),
+	};
+}
+
 /**
  * Non-capability host state, computed by the host process at query time.
  * Free-form strings (session id and name, cwd, model) are bounded to
@@ -202,6 +259,8 @@ export interface CollabHostSnapshot {
 	agent?: AgentRef;
 	/** Todo progress of the session; absent while it has no todo list or on an omp that predates the field. */
 	todo?: CollabTodoSummary;
+	/** What the session is doing now; absent when there is nothing to report or on an omp that predates the field (unknown, not idle). */
+	activity?: CollabActivity;
 	/** `true` for a private session (model requests limited to `private.providers`); absent otherwise and on an omp that predates the field. */
 	private?: boolean;
 	/** Highest access the registry will hand out for this host. */
@@ -363,6 +422,28 @@ const Todo = type({
 	lastDone: "string | null",
 });
 
+const ActivityStep = type({
+	"+": "delete",
+	name: "string",
+	"intent?": "string",
+	ok: "boolean",
+	at: "number",
+});
+const Activity = type({
+	"+": "delete",
+	"turnStartedAt?": "number",
+	"tool?": { "+": "delete", name: "string", "intent?": "string", startedAt: "number" },
+	"text?": "string",
+	"subagents?": "number.integer >= 0",
+	"recent?": ActivityStep.array().atMostLength(MAX_ACTIVITY_RECENT),
+});
+
+/** `{ activity }` for a well-formed one, nothing for an absent or malformed one: a list without it still lists. */
+function parseActivity(raw: unknown): { activity?: CollabActivity } {
+	const activity = Activity(raw);
+	return activity instanceof type.errors ? {} : { activity: boundActivity(activity) };
+}
+
 /** `{ todo }` for a well-formed summary of a newer host, nothing for an absent or malformed one: a list without it still lists. */
 function parseTodo(raw: unknown): { todo?: CollabTodoSummary } {
 	const todo = Todo(raw);
@@ -423,6 +504,8 @@ const SnapshotShape = type({
 	"busy?": "boolean | null",
 	// The todo progress of a host that reports it; a malformed value reads as absent.
 	"todo?": "unknown",
+	// What a host reports it is doing; a malformed value reads as absent.
+	"activity?": "unknown",
 	// Added after `busy` for the same reason; a host without it reports unknown work in progress.
 	"background?": "boolean | null",
 	// The vendor agent of a foreign host; a malformed value reads as absent (an omp host).
@@ -438,7 +521,7 @@ export type CollabInputKind = "approval" | "ask" | "dialog";
 function parseSnapshot(raw: unknown): CollabHostSnapshot | null {
 	const parsed = SnapshotShape(raw);
 	if (parsed instanceof type.errors) return null;
-	const { agent: rawAgent, todo: rawTodo, inputKind, ...snapshot } = parsed;
+	const { agent: rawAgent, todo: rawTodo, activity: rawActivity, inputKind, ...snapshot } = parsed;
 	const agent = Agent(rawAgent);
 	const host: CollabHostSnapshot = {
 		...snapshot,
@@ -446,6 +529,7 @@ function parseSnapshot(raw: unknown): CollabHostSnapshot | null {
 		background: snapshot.background ?? null,
 		...(agent instanceof type.errors ? {} : { agent }),
 		...parseTodo(rawTodo),
+		...parseActivity(rawActivity),
 	};
 	if (inputKind === "approval" || inputKind === "ask" || inputKind === "dialog" || inputKind === null) {
 		host.inputKind = inputKind;
@@ -485,9 +569,9 @@ function boundMessage(message: string): string {
 }
 
 /** The snapshot as sent on the wire: every free-form string bounded to {@link MAX_SNAPSHOT_FIELD_CHARS}. */
-function boundSnapshot<T extends Pick<CollabHostSnapshot, "sessionId" | "sessionName" | "cwd" | "model" | "agent">>(
-	snapshot: T,
-): T {
+function boundSnapshot<
+	T extends Pick<CollabHostSnapshot, "sessionId" | "sessionName" | "cwd" | "model" | "agent" | "activity">,
+>(snapshot: T): T {
 	return {
 		...snapshot,
 		sessionId: boundField(snapshot.sessionId),
@@ -499,6 +583,7 @@ function boundSnapshot<T extends Pick<CollabHostSnapshot, "sessionId" | "session
 		...(snapshot.agent
 			? { agent: { id: boundField(snapshot.agent.id), name: boundField(snapshot.agent.name) } }
 			: {}),
+		...(snapshot.activity ? { activity: boundActivity(snapshot.activity) } : {}),
 	};
 }
 

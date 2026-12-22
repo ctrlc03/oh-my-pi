@@ -108,6 +108,12 @@ export const SHORTCUTS = {
 		group: "View",
 		typing: "suppress",
 	},
+	mission: {
+		keys: { key: "m" },
+		label: "Open or close Mission control: every session at a glance",
+		group: "View",
+		typing: "suppress",
+	},
 	find: { keys: { key: "/" }, label: "Find in the session", group: "View", typing: "suppress" },
 	help: {
 		keys: { key: "?", shift: "any" },

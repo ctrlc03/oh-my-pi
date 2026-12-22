@@ -1,0 +1,1142 @@
+/* ---- mission control: every session at a glance ----
+ * Each state sets --ms-tone once (on a tile, a group, a count or the peek) and everything inside is drawn from it. Everything
+ * that moves animates only transform and opacity, so a grid of live tiles costs no layout and next to no paint. */
+.ms-needs-you {
+	--ms-tone: var(--warn);
+}
+
+.ms-working {
+	--ms-tone: var(--accent);
+}
+
+.ms-background {
+	--ms-tone: var(--accent-b);
+}
+
+.ms-idle,
+.ms-unknown {
+	--ms-tone: var(--fg-faint);
+}
+
+.ms-offline {
+	--ms-tone: var(--err);
+}
+
+/* The whole window rather than the usual sheet width: the grid is the point. */
+@media (min-width: 641px) {
+	.sh-sheet-full:has(> .ms-board) {
+		width: calc(var(--view-w) - 24px);
+	}
+}
+
+.sh-sheet-full:has(> .ms-board) {
+	background:
+		radial-gradient(900px 420px at 12% -10%, var(--ambient-a), transparent 70%),
+		radial-gradient(760px 420px at 92% -6%, var(--ambient-b), transparent 70%), var(--panel);
+}
+
+.ms-heading {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+
+.ms-heading-icon {
+	color: var(--accent);
+}
+
+/* ---- status orb ---- */
+.ms-orb {
+	position: relative;
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 14px;
+	height: 14px;
+	color: var(--ms-tone);
+}
+
+.ms-orb i {
+	width: 8px;
+	height: 8px;
+	background: var(--ms-tone);
+	border-radius: 50%;
+}
+
+.ms-orb-idle i {
+	opacity: 0.45;
+}
+
+.ms-orb-unknown i {
+	background: transparent;
+	border: 1.5px dashed var(--ms-tone);
+}
+
+.ms-orb-working i,
+.ms-orb-needs-you i {
+	box-shadow:
+		0 0 0 3px color-mix(in srgb, var(--ms-tone) 24%, transparent),
+		0 0 12px color-mix(in srgb, var(--ms-tone) 75%, transparent);
+}
+
+.ms-orb-working::before,
+.ms-orb-working::after,
+.ms-orb-needs-you::before,
+.ms-orb-background::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border: 1.5px solid var(--ms-tone);
+	border-radius: 50%;
+	opacity: 0.45;
+}
+
+.ms-orb-needs-you::before {
+	inset: -2px;
+	background: color-mix(in srgb, var(--ms-tone) 30%, transparent);
+	border: 0;
+}
+
+.ms-orb-background::before {
+	border-style: dashed;
+}
+
+/* ---- the board: the whole pane, or a part of the start screen ---- */
+.ms-board {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.ms-board-embedded {
+	flex: none;
+	animation: rise 420ms var(--ease-out) backwards;
+}
+
+/* The start screen scrolls; the board in it does not. */
+.ms-board-embedded .ms-scroll {
+	flex: none;
+	gap: 12px;
+	padding-bottom: 6px;
+	overflow: visible;
+}
+
+/* The board takes a full-width row of the start screen, above the computers and the join card, and the column widens to give it three tiles. */
+@media (min-width: 900px) {
+	.sh-connect-stack:has(> .ms-board):has(> .sh-connect-cards) {
+		grid-template-rows: auto auto auto 1fr;
+		max-width: 1120px;
+	}
+	.sh-connect-stack > .ms-board {
+		grid-column: 1 / -1;
+		margin-bottom: 8px;
+	}
+	.sh-connect-stack:has(> .ms-board) > .sh-connect-cards {
+		grid-row: 3 / span 2;
+	}
+}
+
+/* ---- summary strip ---- */
+.ms-strip {
+	position: relative;
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	min-height: 48px;
+	padding: 7px 12px 7px 14px;
+	overflow: hidden;
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+}
+
+.ms-live {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding-right: 14px;
+	font: 600 11px / 1 var(--font-mono);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--fg-muted);
+	border-right: 1px solid var(--border-strong);
+}
+
+.ms-live i {
+	width: 7px;
+	height: 7px;
+	background: var(--live);
+	border-radius: 50%;
+}
+
+.ms-counts {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	min-width: 0;
+}
+
+.ms-counts-none {
+	font-size: 13px;
+	color: var(--fg-muted);
+}
+
+.ms-count {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	height: 32px;
+	padding: 0 12px 0 9px;
+	font-size: 13px;
+	color: var(--fg-muted);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	transition:
+		background var(--dur-fast) ease-out,
+		border-color var(--dur-fast) ease-out;
+}
+
+.ms-count b {
+	font-size: 15px;
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+	color: var(--fg);
+}
+
+.ms-count:hover {
+	background: var(--hover);
+}
+
+.ms-count-on {
+	color: var(--fg);
+	background: color-mix(in srgb, var(--ms-tone) 14%, transparent);
+	border-color: color-mix(in srgb, var(--ms-tone) 40%, transparent);
+}
+
+.ms-expand {
+	position: relative;
+	z-index: 1;
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	height: 32px;
+	margin-left: auto;
+	padding: 0 12px;
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--accent-soft-fg);
+	background: var(--accent-soft);
+	border: 0;
+	border-radius: 999px;
+	transition: background var(--dur-fast) ease-out;
+}
+
+.ms-expand:hover {
+	background: var(--accent-soft-hover);
+}
+
+/* A slow light crossing the strip while something works. */
+.ms-scan {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	pointer-events: none;
+	background: linear-gradient(90deg, transparent 0 35%, var(--accent-muted) 50%, transparent 65% 100%);
+}
+
+.ms-away {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	font-size: 12.5px;
+	color: var(--warn);
+}
+
+/* ---- groups and grid ---- */
+.ms-scroll {
+	flex: 1 1 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	margin: 0 -6px;
+	padding: 2px 6px 12px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.ms-empty {
+	margin: auto;
+}
+
+.ms-group-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 9px 2px;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--fg-muted);
+}
+
+.ms-group-title > span:last-child {
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	color: var(--fg-faint);
+}
+
+/* ---- the quiet sessions, folded ---- */
+.ms-calm {
+	padding: 4px 2px;
+}
+
+.ms-quiet {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	width: 100%;
+	min-height: 40px;
+	padding: 0 14px 0 10px;
+	font-size: 12.5px;
+	text-align: left;
+	color: var(--fg-muted);
+	background: transparent;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	transition: background var(--dur-fast) ease-out;
+}
+
+.ms-quiet:hover {
+	background: var(--hover);
+}
+
+.ms-quiet-chevron {
+	flex: none;
+	color: var(--fg-faint);
+	transition: transform var(--dur) var(--ease-out);
+}
+
+.ms-quiet[aria-expanded="true"] .ms-quiet-chevron {
+	transform: rotate(90deg);
+}
+
+.ms-quiet-count {
+	flex: none;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.ms-quiet-names {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--fg-faint);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ms-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+	gap: 12px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ms-grid:empty {
+	display: none;
+}
+
+/* ---- tile ----
+ * Every row of a tile has its place whether or not it has something to say, so a poll changes words and never sizes. */
+.ms-tile {
+	position: relative;
+	isolation: isolate;
+	min-width: 0;
+	overflow: hidden;
+	background: var(--bg-raised);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-card);
+	-webkit-touch-callout: none;
+	transition:
+		transform var(--dur) var(--ease-out),
+		border-color var(--dur-fast) ease-out,
+		box-shadow var(--dur) var(--ease-out);
+}
+
+/* The state's colour, washing in from the corner the orb sits in. */
+.ms-tile::before {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset: 0;
+	background: radial-gradient(
+		280px 150px at 0% 0%,
+		color-mix(in srgb, var(--ms-tone) 20%, transparent),
+		transparent 75%
+	);
+	opacity: 0;
+}
+
+.ms-tile.ms-working {
+	border-color: color-mix(in srgb, var(--ms-tone) 28%, var(--border));
+}
+
+.ms-tile.ms-needs-you {
+	border-color: color-mix(in srgb, var(--ms-tone) 55%, var(--border));
+}
+
+.ms-tile.ms-working::before,
+.ms-tile.ms-background::before {
+	opacity: 0.8;
+}
+
+.ms-tile.ms-needs-you::before {
+	opacity: 1;
+}
+
+/* A light running along the top edge of a working tile. */
+.ms-tile.ms-working::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 45%;
+	height: 2px;
+	background: linear-gradient(90deg, transparent, var(--accent-a), var(--accent-b), transparent);
+}
+
+.ms-tile.ms-idle,
+.ms-tile.ms-unknown {
+	background: var(--panel);
+	box-shadow: none;
+}
+
+.ms-tile.ms-offline {
+	background: var(--bg-inset);
+	border-style: dashed;
+	box-shadow: none;
+}
+
+.ms-tile.ms-offline .ms-title {
+	color: var(--fg-muted);
+}
+
+.ms-tile-peeking {
+	border-color: color-mix(in srgb, var(--ms-tone) 70%, var(--border));
+	box-shadow: var(--shadow-float);
+}
+
+.ms-hit {
+	position: absolute;
+	z-index: 1;
+	inset: 0;
+	padding: 0;
+	background: transparent;
+	border: 0;
+	border-radius: inherit;
+	cursor: pointer;
+}
+
+.ms-hit:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+
+.ms-body {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	padding: 13px 14px 12px;
+	pointer-events: none;
+}
+
+.ms-row {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+}
+
+.ms-head {
+	gap: 9px;
+	height: 22px;
+}
+
+.ms-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	font-size: 14.5px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ms-elapsed,
+.ms-ago {
+	flex: none;
+	font: 500 11.5px / 1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--fg-faint);
+}
+
+.ms-turn {
+	color: var(--fg-muted);
+}
+
+.ms-meta {
+	gap: 8px;
+	height: 18px;
+	padding-left: 23px;
+	font-size: 12px;
+	color: var(--fg-faint);
+}
+
+.ms-cwd {
+	min-width: 0;
+	overflow: hidden;
+	font: 400 11.5px / 1.4 var(--font-mono);
+	color: var(--fg-faint);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ms-computer {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 45%;
+	margin-left: auto;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+/* What it is doing right now: the tile's loudest line. Room for two rows whether or not they are used. */
+.ms-act {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 46px;
+	margin-top: 10px;
+	padding: 0 10px;
+	font-size: 12.5px;
+	line-height: 17px;
+	color: var(--fg-muted);
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.ms-act-icon {
+	flex: none;
+	display: inline-flex;
+	color: var(--ms-tone);
+}
+
+.ms-act-label {
+	margin-right: 3px;
+	font: 600 11.5px / 1 var(--font-mono);
+	color: var(--fg);
+}
+
+.ms-act-text {
+	flex: 1;
+	min-width: 0;
+	display: -webkit-box;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.ms-act[data-kind="tool"] .ms-act-text,
+.ms-act[data-kind="reply"] .ms-act-text,
+.ms-act[data-kind="input"] .ms-act-text {
+	color: var(--fg);
+}
+
+.ms-act[data-kind="input"] {
+	background: color-mix(in srgb, var(--warn) 10%, var(--bg-inset));
+	border-color: color-mix(in srgb, var(--warn) 28%, transparent);
+}
+
+.ms-act[data-kind="idle"],
+.ms-act[data-kind="unknown"] {
+	background: transparent;
+	border-color: transparent;
+	padding-inline: 1px;
+	color: var(--fg-faint);
+}
+
+/* ---- todo progress ---- */
+.ms-todo {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	height: 26px;
+}
+
+.ms-segments {
+	flex: 1;
+	display: flex;
+	gap: 3px;
+}
+
+.ms-seg {
+	flex: 1;
+	height: 4px;
+	background: var(--border-strong);
+	border-radius: 2px;
+}
+
+.ms-seg-done {
+	background: var(--ok);
+}
+
+.ms-seg-current {
+	background: color-mix(in srgb, var(--ms-tone) 65%, transparent);
+}
+
+.ms-todo-count {
+	font: 500 11.5px / 1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--fg-muted);
+}
+
+/* ---- chips ---- */
+.ms-foot {
+	gap: 6px;
+	height: 22px;
+	padding-right: 32px;
+	overflow: hidden;
+}
+
+.ms-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	height: 21px;
+	padding: 0 8px;
+	overflow: hidden;
+	font: 500 11px / 1 var(--font-ui);
+	color: var(--fg-muted);
+	white-space: nowrap;
+	background: var(--hover);
+	border-radius: 999px;
+}
+
+.ms-chip svg {
+	flex: none;
+}
+
+.ms-chip-text {
+	min-width: 0;
+	overflow: hidden;
+	line-height: 1.4;
+	text-overflow: ellipsis;
+}
+
+/* The model gives way when a tile is too narrow for every chip; the counts never do. */
+.ms-chip:not(.ms-chip-model) {
+	flex: none;
+}
+
+.ms-chip-sub {
+	flex: none;
+	color: var(--accent-soft-fg);
+	background: var(--accent-soft);
+}
+
+/* ---- peek affordance ---- */
+.ms-peek-btn {
+	position: absolute;
+	z-index: 2;
+	right: 8px;
+	bottom: 8px;
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	color: var(--fg-faint);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius);
+	transition:
+		color var(--dur-fast) ease-out,
+		background var(--dur-fast) ease-out;
+}
+
+.ms-peek-btn:hover,
+.ms-peek-btn[aria-expanded="true"] {
+	color: var(--fg);
+	background: var(--selected);
+}
+
+@media (hover: hover) {
+	.ms-tile:hover {
+		border-color: color-mix(in srgb, var(--ms-tone) 55%, var(--border-strong));
+		box-shadow: var(--shadow-float);
+	}
+}
+
+/* 44px to a finger, without moving the icon out of its corner. */
+@media (any-pointer: coarse) {
+	.ms-peek-btn {
+		right: 0;
+		bottom: 0;
+		width: 44px;
+		height: 44px;
+	}
+	.ms-count,
+	.ms-expand,
+	.ms-pulse {
+		height: 40px;
+	}
+	.ms-quiet {
+		min-height: 44px;
+	}
+}
+
+/* ---- the sidebar's summary ---- */
+.ms-pulse {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	height: 34px;
+	padding: 0 11px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+	background: var(--hover);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	transition: background var(--dur-fast) ease-out;
+}
+
+.ms-pulse:hover {
+	background: var(--selected);
+}
+
+.ms-pulse-part {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.ms-pulse b {
+	font-variant-numeric: tabular-nums;
+	color: var(--fg);
+}
+
+/* ---- peek ---- */
+/* Only gathers the peek's events; its parts are placed on the window. */
+.ms-peek-layer {
+	display: contents;
+}
+
+.ms-peek-backdrop {
+	position: fixed;
+	z-index: 72;
+	inset: 0;
+}
+
+.ms-peek {
+	position: fixed;
+	z-index: 73;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	background: var(--bg-overlay);
+	border: 1px solid color-mix(in srgb, var(--ms-tone) 40%, var(--border-strong));
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-overlay);
+}
+
+/* The panel only holds the focus for its buttons: a ring around all of it says nothing. */
+.ms-peek:focus-visible {
+	outline: none;
+}
+
+.ms-peek-phone {
+	right: 0;
+	bottom: 0;
+	left: 0;
+	max-height: calc(var(--viewport-height, var(--view-h)) * 0.86);
+	padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+	border-bottom: 0;
+	border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+}
+
+.ms-peek > * {
+	flex: none;
+}
+
+.ms-peek-backdrop:has(+ .ms-peek-phone) {
+	background: var(--backdrop);
+}
+
+.ms-peek-head {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+
+.ms-peek-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	font-size: 15px;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ms-state {
+	flex: none;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--ms-tone);
+}
+
+.ms-peek-sub {
+	display: grid;
+	gap: 5px;
+}
+
+.ms-peek-doing {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-height: 20px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+}
+
+.ms-term {
+	position: relative;
+	height: 250px;
+	overflow: hidden;
+	background: var(--bg-inset);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+/* Held by its foot: what was written last stays in view. */
+.ms-term-pre {
+	position: absolute;
+	bottom: 10px;
+	left: 10px;
+	width: max-content;
+	margin: 0;
+	font: 400 12px / 1.35 var(--font-mono);
+	tab-size: 8;
+	color: var(--fg);
+	transform-origin: bottom left;
+}
+
+.ms-term-note {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	height: 84px;
+	padding: 12px 20px;
+	font-size: 12.5px;
+	text-align: center;
+	color: var(--fg-muted);
+}
+
+/* The wait takes the room the terminal will, so the panel below it does not jump. */
+.ms-term-wait {
+	height: 250px;
+}
+
+.ms-term-stale {
+	position: absolute;
+	top: 7px;
+	right: 9px;
+	font: 500 11px / 1 var(--font-mono);
+	color: var(--warn);
+}
+
+.ms-peek-h {
+	margin: 2px 0 -4px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--fg-muted);
+}
+
+.ms-peek-note {
+	font-size: 12.5px;
+	color: var(--fg-faint);
+}
+
+.ms-steps {
+	display: grid;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ms-step {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 25px;
+	font-size: 12.5px;
+	color: var(--fg-muted);
+}
+
+/* The line joining one mark to the next. */
+.ms-step:not(:last-child)::before {
+	content: "";
+	position: absolute;
+	top: 20px;
+	left: 7.5px;
+	width: 1px;
+	height: 10px;
+	background: var(--border-strong);
+}
+
+.ms-step-mark {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 16px;
+	height: 16px;
+	color: var(--ok);
+	background: color-mix(in srgb, var(--ok) 15%, transparent);
+	border-radius: 50%;
+}
+
+.ms-step-err .ms-step-mark {
+	color: var(--err);
+	background: color-mix(in srgb, var(--err) 15%, transparent);
+}
+
+.ms-step-now .ms-step-mark {
+	background: color-mix(in srgb, var(--ms-tone) 22%, transparent);
+}
+
+.ms-step-now .ms-step-mark i {
+	width: 6px;
+	height: 6px;
+	background: var(--ms-tone);
+	border-radius: 50%;
+}
+
+.ms-step-name {
+	flex: none;
+	max-width: 40%;
+	overflow: hidden;
+	font: 600 11.5px / 1.4 var(--font-mono);
+	color: var(--fg);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ms-step-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ms-peek-todo {
+	display: grid;
+	gap: 3px;
+}
+
+.ms-peek-task {
+	display: flex;
+	gap: 9px;
+	font-size: 12.5px;
+	line-height: 1.45;
+}
+
+.ms-peek-task span {
+	flex: none;
+	width: 34px;
+	color: var(--fg-faint);
+}
+
+.ms-peek-task-done {
+	color: var(--fg-muted);
+}
+
+/* Always in reach, however long the panel's content is. */
+.ms-peek-actions {
+	position: sticky;
+	bottom: -14px;
+	display: flex;
+	gap: 8px;
+	margin: auto -14px -14px;
+	padding: 10px 14px 14px;
+	background: var(--bg-overlay);
+}
+
+.ms-peek-phone .ms-peek-actions .sh-btn {
+	flex: 1;
+	height: 44px;
+}
+
+@media (max-width: 640px) {
+	.ms-strip {
+		gap: 8px;
+		padding-inline: 6px;
+	}
+	.ms-live,
+	.ms-expand span {
+		display: none;
+	}
+	/* One row that scrolls sideways: wrapped, the counts would take a third of the screen from the tiles. */
+	.ms-counts {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.ms-count {
+		flex: none;
+		padding: 0 9px 0 6px;
+	}
+}
+
+/* ---- motion ---- */
+@media (prefers-reduced-motion: no-preference) {
+	.ms-orb-working::before,
+	.ms-orb-working::after {
+		animation: ms-ping 2.4s ease-out infinite;
+	}
+	.ms-orb-working::after {
+		animation-delay: 1.2s;
+	}
+	.ms-orb-needs-you i,
+	.ms-orb-needs-you::before {
+		animation: ms-breathe 1.9s var(--ease-in-out) infinite alternate;
+	}
+	.ms-orb-background::before {
+		animation: ms-turn 9s linear infinite;
+	}
+	.ms-tile.ms-needs-you::before {
+		animation: ms-glow 1.9s var(--ease-in-out) infinite alternate;
+	}
+	.ms-tile.ms-working::after {
+		animation: ms-beam 2.8s var(--ease-in-out) infinite;
+	}
+	.ms-live i,
+	.ms-segments[data-live] .ms-seg-current,
+	.ms-step-now .ms-step-mark i {
+		animation: ms-blink 1.3s var(--ease-in-out) infinite alternate;
+	}
+	.ms-strip[data-busy] .ms-scan {
+		animation: ms-scan 6s linear infinite;
+	}
+	.ms-peek {
+		animation: ms-peek-in var(--dur) var(--ease-out);
+	}
+	.ms-peek-phone {
+		animation-name: ms-peek-up;
+	}
+	@media (hover: hover) {
+		.ms-tile:hover {
+			transform: translateY(-2px);
+		}
+	}
+}
+
+@keyframes ms-ping {
+	from {
+		opacity: 0.8;
+		transform: scale(0.55);
+	}
+	to {
+		opacity: 0;
+		transform: scale(1.7);
+	}
+}
+
+@keyframes ms-breathe {
+	from {
+		transform: scale(0.8);
+	}
+	to {
+		transform: scale(1.2);
+	}
+}
+
+@keyframes ms-turn {
+	to {
+		transform: rotate(1turn);
+	}
+}
+
+@keyframes ms-glow {
+	from {
+		opacity: 0.45;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes ms-beam {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(225%);
+	}
+}
+
+@keyframes ms-blink {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0.35;
+	}
+}
+
+@keyframes ms-scan {
+	from {
+		opacity: 1;
+		transform: translateX(-70%);
+	}
+	to {
+		opacity: 1;
+		transform: translateX(70%);
+	}
+}
+
+@keyframes ms-peek-in {
+	from {
+		opacity: 0;
+		transform: scale(0.97);
+	}
+}
+
+@keyframes ms-peek-up {
+	from {
+		transform: translateY(100%);
+	}
+}

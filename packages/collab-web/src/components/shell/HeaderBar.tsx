@@ -73,6 +73,8 @@ export interface HeaderBarProps {
 	/** Usage and all-sessions screens; null when no computer is paired. */
 	onOpenUsage: (() => void) | null;
 	onOpenSessions: (() => void) | null;
+	/** Mission control: every session of every computer; null when no computer is paired. */
+	onOpenMission: (() => void) | null;
 	/** Code map of the session's repository; null unless the paired computer can build one. */
 	onOpenCodemap: (() => void) | null;
 	/** Architecture maps of the session's repository; null unless the paired computer can make them. */
@@ -157,6 +159,7 @@ export const HeaderBar = memo(function HeaderBar({
 	onOpenChanges,
 	onOpenUsage,
 	onOpenSessions,
+	onOpenMission,
 	onOpenCodemap,
 	onOpenArchitecture,
 	onMapChanges,
@@ -210,6 +213,7 @@ export const HeaderBar = memo(function HeaderBar({
 		timeline: { aria: "Open request timeline", run: onOpenTimeline },
 		usage: { aria: "Open usage", run: onOpenUsage },
 		sessions: { aria: "Open all sessions", run: onOpenSessions },
+		mission: { aria: "Open mission control", run: onOpenMission },
 		sparring: { aria: "Open sparring", run: onOpenSparring },
 		bakeoff: { aria: "Open bake-offs", run: onOpenBakeoff },
 	};
@@ -455,6 +459,13 @@ export const HeaderBar = memo(function HeaderBar({
 						(() => {
 							setSheetOpen(false);
 							onOpenSessions();
+						})
+					}
+					onOpenMission={
+						onOpenMission &&
+						(() => {
+							setSheetOpen(false);
+							onOpenMission();
 						})
 					}
 					onOpenCodemap={

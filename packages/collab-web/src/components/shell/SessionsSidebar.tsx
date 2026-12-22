@@ -23,6 +23,7 @@ import { endedSettledKeys, matchRooms, organisedByUser, roomOrgKey } from "../..
 import { useEndedSettled } from "../../lib/use-ended-settled";
 import { roomOwner, type SessionOrgControl, type SessionOrgs } from "../../lib/use-session-org";
 import type { BesideControl } from "../../lib/use-split";
+import { MissionPulse } from "../mission/MissionPulse";
 import { AddComputer } from "./AddComputer";
 import { ComputerMenu } from "./ComputerMenu";
 import { useDeleteSessions } from "./DeleteSessions";
@@ -630,6 +631,7 @@ export function SessionsSidebar({
 						</button>
 					)}
 				</label>
+				{anyLive && <MissionPulse computers={computers} />}
 			</div>
 			<div className="sh-sidebar-body">
 				{computers.map((computer, index) => (

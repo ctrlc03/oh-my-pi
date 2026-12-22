@@ -7,6 +7,7 @@
  */
 
 import type * as Registry from "@oh-my-pi/pi-coding-agent/collab/registry";
+import { parseActivity } from "../src/lib/activity";
 import type { CompanionHost, CompanionIdleSession } from "../src/lib/companion";
 import { parseTodoProgress } from "../src/lib/session-card";
 import { sandboxedPids } from "./companion-sandbox";
@@ -23,8 +24,8 @@ export interface SessionListing {
 	pids: Map<string, number>;
 	/**
 	 * instanceId → whether a background job, service, subagent or queued wake-up runs besides the turn, for every listed host;
-	 * `null` when the host does not say (an older omp, a vendor agent). Kept out of `CompanionHost`: only the companion's
-	 * hibernation reads it, and the devices never need it.
+	 * `null` when the host does not say (an older omp, a vendor agent). Kept whole for the companion's
+	 * hibernation, which must tell none from unknown; the devices only get `CompanionHost.backgroundWork`.
 	 */
 	background: Map<string, boolean | null>;
 }
@@ -136,6 +137,7 @@ export function createSessionLister(options: SessionListerOptions): SessionListe
 		const hosts = listedHosts
 			.map(host => {
 				const todo = parseTodoProgress(host.todo);
+				const activity = parseActivity(host.activity);
 				return {
 					instanceId: host.instanceId,
 					sessionId: host.sessionId,
@@ -146,11 +148,17 @@ export function createSessionLister(options: SessionListerOptions): SessionListe
 					participants: host.participants,
 					busy: host.busy ?? null,
 					inputRequired: host.inputRequired,
+					// Read off a listing an installed omp may have printed: a kind this build does not know is left out.
+					...(host.inputKind === "approval" || host.inputKind === "ask" || host.inputKind === "dialog"
+						? { inputKind: host.inputKind }
+						: {}),
 					relayConnected: host.relayConnected,
+					...(host.background === true ? { backgroundWork: true as const } : {}),
 					sandboxed: sandboxed.has(host.pid),
 					...(host.private === true ? { private: true } : {}),
 					...(host.agent ? { agent: host.agent } : {}),
 					...(todo ? { todo } : {}),
+					...(activity ? { activity } : {}),
 				};
 			})
 			.sort((a, b) => b.startedAt - a.startedAt);

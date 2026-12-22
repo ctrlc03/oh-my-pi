@@ -52,6 +52,7 @@ import type { SessionEntry as StoredSessionEntry } from "../session/session-entr
 import { isUserRequestEntry } from "../session/transcript/transcript-entry";
 import { executeBuiltinSlashCommand } from "../slash-commands/builtin-registry";
 import { TASK_SUBAGENT_LIFECYCLE_CHANNEL, TASK_SUBAGENT_PROGRESS_CHANNEL } from "../task/types";
+import { CollabActivityTracker } from "./activity";
 import { generateRoomKey, generateWriteToken, importRoomKey } from "./crypto";
 import { collabDisplayName } from "./display-name";
 import {
@@ -519,6 +520,7 @@ export class CollabHost {
 	/** A flush is still queued in the socket; the next waits for it to drain. */
 	#supersedingDraining = false;
 	#registryUnsubscribe?: () => void;
+	#activity = new CollabActivityTracker();
 	#profileUnsubscribe?: () => void;
 	#prWatchUnsubscribe?: () => void;
 	/** Subscription limit windows, the limited stage and the resume-at-reset timer (feature `usage-limits`). */
@@ -863,7 +865,10 @@ export class CollabHost {
 		// Frames are mirrored only while #broadcastAllowed() holds (at least one
 		// peer); a joining guest's welcome snapshot covers everything before that.
 		// The local registry work below is independent of this.
+		// A new room starts from what this session is doing now: an earlier room's tracker may have missed an `agent_end`.
+		this.#activity = new CollabActivityTracker();
 		this.#unsubscribe = this.#ctx.session.subscribe(event => {
+			this.#activity.observe(event);
 			// Guests speak the per-loop `agent_end` wire shape (see loop-end-wire.ts).
 			const wireEvent = toWireEvent(event);
 			if (isWireAgentEvent(wireEvent)) this.#broadcastEvent(wireEvent);
@@ -1083,6 +1088,7 @@ export class CollabHost {
 		if (this.#ctx.session.isSessionTransitioning) throw new Error("session transition in progress");
 		const model = this.#ctx.session.model;
 		const todo = sessionTodoSummary(this.#ctx.session);
+		const activity = this.#activity.snapshot(this.#runningSubagents());
 		return {
 			instanceId: this.#instanceId,
 			generation: this.#generation,
@@ -1102,11 +1108,19 @@ export class CollabHost {
 			// is still published.
 			busy: this.#ctx.session.isStreaming,
 			...(todo ? { todo } : {}),
+			...(activity ? { activity } : {}),
 			...(isPrivateModeActive() ? { private: true } : {}),
 			// Read at query time like `busy`: the companion hibernates a session only while nothing besides it runs.
 			background: this.#ctx.session.hasBackgroundWork,
 			access: this.#access,
 		};
+	}
+
+	/** Subagents running now, the same count the terminal's running-subagents badge shows. */
+	#runningSubagents(): number {
+		let count = 0;
+		for (const ref of AgentRegistry.global().list()) if (ref.kind === "sub" && ref.status === "running") count++;
+		return count;
 	}
 
 	/** Shared liveness and session-identity gate for guest traffic and deferred actions. */

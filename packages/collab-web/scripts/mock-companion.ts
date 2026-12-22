@@ -43,6 +43,9 @@
  * with a code fence, go to definition, references with one outside the repository, and an error and a warning in `session.ts`).
  * The Preview sheet (./mock-preview) shows one canned dev server on `localhost:5173` (a landing page laid out for phone, tablet and
  * desktop, text drawn as bars); *Pick element* answers `preview-pick` with the element under the click: its box, crop, HTML, selector and styles.
+ * Mission control (./mock-activity) has something to show: `refactor-auth` and `spike-wasm` work through a loop of tools and streamed text,
+ * `docs-pass` waits for an approval, `perf-profiling` has only subagents running, `i18n-strings` is off the relay, and `pane` answers with
+ * a terminal that follows the same steps.
  * The Inbox (`inbox`) lists `docs-pass` (`inst-3`, which needs input) and two idle sessions that finished a turn (`fix-flaky-tests`,
  * `inst-2`, and `release-notes`, `inst-8`), so those rows carry an unread badge until they are opened (the badges and the Inbox button's
  * count drop together; the question of `docs-pass` stays, as the mock never answers it). Every other request is refused. Ctrl+C stops it.
@@ -138,6 +141,7 @@ import { createMockStakes } from "./mock-stakes";
 import { createMockStart } from "./mock-start";
 import { createMockSettle } from "./mock-settle";
 import { createMockAccounts } from "./mock-accounts";
+import { createMockActivity } from "./mock-activity";
 import { createMockDisk } from "./mock-disk";
 import { createMockHibernate } from "./mock-hibernate";
 import { createMockVm, type MockGuest } from "./mock-vm";
@@ -266,6 +270,8 @@ const socket = new CollabSocket<CompanionReply, CompanionRequest>({
 	key: importRoomKey(rawKey),
 });
 
+/** What the fixture sessions are doing, for Mission control: tools, streamed text, subagents, and the terminal that shows them. */
+const activity = createMockActivity(now);
 /** The worktree settings and the cleanup run when a worktree session settles, over a throw-away git repository (two sessions work in its worktrees). */
 const settle = await createMockSettle({ dir, hosts });
 /** Sessions the mock ended when they settled: they stay listed as ended, which the app resumes from. */
@@ -764,7 +770,7 @@ function hostsFrame(): CompanionReply {
 	return {
 		t: "hosts",
 		machine: machine || "mock-computer",
-		hosts: sessionCards.markRows(stakes.decorate(fanout.annotate(hosts))),
+		hosts: sessionCards.markRows(stakes.decorate(fanout.annotate(activity.decorate(hosts)))),
 		...fanout.capabilities,
 		...starts.capabilities,
 		...search.capabilities,
@@ -855,6 +861,8 @@ socket.onFrame = (frame, fromPeer) => {
 	}
 	if (!("reqId" in frame)) return;
 	if (frame.t === "ping") socket.send({ t: "ok", reqId: frame.reqId }, fromPeer);
+	else if (frame.t === "pane")
+		socket.send({ t: "pane", reqId: frame.reqId, pane: activity.pane(frame.instanceId) }, fromPeer);
 	else if (frame.t === "home-network" && homeNetworkFlag === "on") {
 		if (frame.enabled !== undefined) homeNetworkOn = frame.enabled;
 		socket.send(

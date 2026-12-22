@@ -13,6 +13,7 @@ import {
 	LogOut,
 	PanelRight,
 	Play,
+	Radar,
 	Search,
 	Settings,
 	SquareCode,
@@ -26,6 +27,7 @@ import type { TopBarId } from "../../lib/top-bar";
 
 /** The icon of each optional top-bar button (the command palette's, where it has one): the bar draws it and Settings → Appearance lists it. */
 export const TOP_BAR_ICONS: Record<TopBarId, LucideIcon> = {
+	mission: Radar,
 	settings: Settings,
 	find: Search,
 	editor: SquareCode,

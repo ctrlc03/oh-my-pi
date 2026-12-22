@@ -15,11 +15,13 @@ export interface PaneSheetProps {
 	client: CompanionClient;
 	/** Companion host of the session whose terminal is shown. */
 	instanceId: string;
+	/** Opened over another sheet: always floats, wherever the user keeps the session's own terminal pane. */
+	floating?: boolean;
 	onClose(): void;
 }
 
 /** Read-only live view of the tmux pane a session runs in, refreshed every two seconds while visible. */
-export function PaneSheet({ client, instanceId, onClose }: PaneSheetProps): ReactNode {
+export function PaneSheet({ client, instanceId, floating = false, onClose }: PaneSheetProps): ReactNode {
 	const [pane, setPane] = useState<PaneCapture | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -80,7 +82,7 @@ export function PaneSheet({ client, instanceId, onClose }: PaneSheetProps): Reac
 	};
 
 	return (
-		<Sheet label="terminal" size="full" pane="terminal" onClose={onClose}>
+		<Sheet label="terminal" size="full" pane={floating ? undefined : "terminal"} onClose={onClose}>
 			<div className="sh-sheet-head">
 				<div className="sh-sheet-title">
 					Terminal

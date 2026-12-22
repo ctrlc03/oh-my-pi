@@ -15,7 +15,7 @@ import {
 const ids = (items: readonly { id: string }[]): string[] => items.map(item => item.id);
 const shown = (items: readonly { id: string; shown: boolean }[]): string[] =>
 	items.filter(item => item.shown).map(item => item.id);
-const ON_BY_DEFAULT = ["agents"];
+const ON_BY_DEFAULT = ["agents", "mission"];
 const OFF_BY_DEFAULT = TOP_BAR_BUTTONS.map(button => button.id).filter(id => !ON_BY_DEFAULT.includes(id));
 /** The bar every device had before the header went quiet: a choice saved then lists these, in this order. */
 const OLD_BAR = [
@@ -64,13 +64,12 @@ describe("parseTopBar", () => {
 		expect(shown(items).sort()).toEqual([...ON_BY_DEFAULT, "leave", "find"].sort());
 	});
 
-	it("keeps a choice saved with the old bar as it was, and turns nothing else on", () => {
+	it("keeps a choice saved with the old bar as it was, and adds only the button that is on by default since", () => {
 		// A choice saved when the bar had ten default buttons, one of them hidden.
 		const before = { order: [...OLD_BAR].reverse(), hidden: ["quizzes"] };
 		const items = parseTopBar(before);
-		expect(shown(items)).toEqual(OLD_BAR.filter(id => id !== "quizzes").reverse());
+		expect(shown(items)).toEqual([...OLD_BAR.filter(id => id !== "quizzes").reverse(), "mission"]);
 		expect(ids(items).slice(0, OLD_BAR.length)).toEqual([...OLD_BAR].reverse());
-		expect(items.filter(item => !OLD_BAR.includes(item.id)).every(item => !item.shown)).toBe(true);
 	});
 
 	it("keeps an off-by-default button the choice turned on", () => {
@@ -84,13 +83,14 @@ describe("parseTopBar", () => {
 
 describe("editing", () => {
 	it("moves a button one place and stops at the ends", () => {
-		expect(ids(moveTopBarItem(DEFAULT_TOP_BAR, "editor", -1)).slice(0, 4)).toEqual([
+		expect(ids(moveTopBarItem(DEFAULT_TOP_BAR, "editor", -1)).slice(0, 5)).toEqual([
 			"agents",
+			"mission",
 			"settings",
 			"editor",
 			"find",
 		]);
-		expect(ids(moveTopBarItem(DEFAULT_TOP_BAR, "agents", 1)).slice(0, 2)).toEqual(["settings", "agents"]);
+		expect(ids(moveTopBarItem(DEFAULT_TOP_BAR, "agents", 1)).slice(0, 2)).toEqual(["mission", "agents"]);
 		expect(moveTopBarItem(DEFAULT_TOP_BAR, "agents", -1)).toEqual([...DEFAULT_TOP_BAR]);
 		expect(moveTopBarItem(DEFAULT_TOP_BAR, DEFAULT_TOP_BAR.at(-1)!.id, 1)).toEqual([...DEFAULT_TOP_BAR]);
 	});
@@ -120,11 +120,12 @@ describe("visibleTopBar", () => {
 			"sparring",
 			"bakeoff",
 			"leave",
+			"mission",
 		]);
 	});
 
-	it("draws only Agents in the default bar", () => {
-		expect(visibleTopBar(DEFAULT_TOP_BAR, all)).toEqual(["agents"]);
+	it("draws only Agents and Mission control in the default bar", () => {
+		expect(visibleTopBar(DEFAULT_TOP_BAR, all)).toEqual(["agents", "mission"]);
 	});
 
 	it("skips a button whose action is missing without forgetting the choice", () => {
@@ -139,14 +140,15 @@ describe("visibleTopBar", () => {
 			"sparring",
 			"bakeoff",
 			"leave",
+			"mission",
 		]);
 		expect(visibleTopBar(items, all).slice(0, 2)).toEqual(["github", "codemap"]);
 	});
 });
 
 describe("phoneTopBar", () => {
-	it("keeps only Agents in the phone bar for the default choice", () => {
-		expect(phoneTopBar(visibleTopBar(DEFAULT_TOP_BAR, () => true))).toEqual(["agents"]);
+	it("keeps Agents and Mission control in the phone bar for the default choice", () => {
+		expect(phoneTopBar(visibleTopBar(DEFAULT_TOP_BAR, () => true))).toEqual(["agents", "mission"]);
 	});
 
 	it("keeps the old phone bar for a choice saved with the old bar", () => {

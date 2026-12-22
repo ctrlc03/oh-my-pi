@@ -9,6 +9,10 @@
 - `/budget` reads and sets `session.maxCost`: `/budget` shows the tree's spend (subagents included) against it, `/budget <usd>` sets it for the session, `/budget off` removes that runtime override (a cap configured in settings applies again, where it used to clear every limit). `/budget tokens` is removed.
 - A headless run still exits with status `3` when the cap stopped it, now because the cost gate refused a model request: a run whose last request alone crosses the cap finishes and exits `0`. The cap message is a `cost-gate` notice, no longer a `budget` one.
 
+### Added
+
+- A collab host row in `omp collab list --json` carries `activity` while it has something to report: when the running turn began (`turnStartedAt`), the tool running now with the intent the model gave it (`tool`), the first line of the reply being streamed (`text`, while no tool runs), the running subagents (`subagents`) and the last five finished tool steps (`recent`, oldest first, each with `ok`). Every string is one bounded line; a listing from an omp without it has no `activity`, which is unknown rather than idle.
+
 ### Changed
 
 - A collab guest that pages history (the web and desktop app, the TUI guest) now gets the newest 256 KiB of a long session in its welcome instead of 1 MiB, so a cold join through the public relay takes a couple of seconds instead of about eight; _Load earlier_ pages in the rest.

@@ -19,6 +19,8 @@ export interface CollabHostSnapshot {
 	participants: number;
 	relayConnected: boolean;
 	inputRequired: boolean;
+	/** What the pending request asks for: `approval`, `ask` or `dialog`; `null` for none, absent from an omp that predates it. */
+	inputKind?: "approval" | "ask" | "dialog" | null;
 	/** `null`: an omp that predates the field. */
 	busy: boolean | null;
 	/** A running background job, service, subagent or queued wake-up, besides the turn itself. `null` or absent: an omp (or a vendor host) that predates the field, so unknown. */
@@ -27,6 +29,8 @@ export interface CollabHostSnapshot {
 	agent?: AgentRef;
 	/** Todo progress of the session; absent from an omp that predates it. Read through `parseTodoProgress`, which checks its shape. */
 	todo?: unknown;
+	/** What the session is doing now; absent from an omp that predates it. Read through `parseActivity`, which checks its shape. */
+	activity?: unknown;
 	/** `true` for a private session (model requests limited to `private.providers`); absent otherwise and on an omp that predates it. */
 	private?: boolean;
 	access: "view" | "control";

@@ -7,6 +7,7 @@ import { relTime, shortenPath } from "../../lib/format";
 import { openSettings } from "../../lib/settings-ui";
 import { extractLink, type RecentRoom } from "../../lib/rooms";
 import { roomsNotListed } from "../../lib/session-org";
+import { MissionBoard } from "../mission/MissionBoard";
 import { AddComputer } from "./AddComputer";
 import { CompanionCard } from "./CompanionCard";
 import { ComputerChip } from "./ComputerChip";
@@ -140,6 +141,7 @@ export function ConnectScreen({
 							{hasSessions ? "Open a session on your computer, or join one with a link." : JOIN_BLURB}
 						</p>
 					</header>
+					{onOpenHost && <MissionBoard embedded computers={computers} onOpenHost={onOpenHost} />}
 					{computers.length > 0 && (
 						<div className="sh-connect-cards">
 							{computers.map(computer => (

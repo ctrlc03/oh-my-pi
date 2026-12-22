@@ -37,6 +37,7 @@ import type { StakesControl } from "./components/shell/StakesControl";
 import { useTurnUndo } from "./components/shell/TurnUndo";
 import { useMedia } from "./components/codemap/shared";
 import { PaneSheet } from "./components/shell/PaneSheet";
+import { MissionHost } from "./components/mission/MissionHost";
 import { PaletteHost, type PaletteActions, type PaletteSessionControl } from "./components/shell/PaletteHost";
 import { ZoomHost } from "./components/shell/ZoomHost";
 import { GithubSheet } from "./components/shell/GithubSheet";
@@ -104,6 +105,7 @@ import {
 	setActiveLink,
 } from "./lib/rooms";
 import { collectScreens } from "./lib/screens";
+import { openMission } from "./lib/mission-ui";
 import { type BesideControl, focusedPane, TWO_PANES_QUERY, useBesideSession, useClientWake } from "./lib/use-split";
 import { PANE_IDS } from "./lib/pane-size";
 import { PLACEABLE_QUERY, revealPane, slotRef, tabTitle, useWorkspace, useWorkspaceHost } from "./lib/workspace";
@@ -492,6 +494,7 @@ export function App(): ReactNode {
 						<SettingsHost env={settingsEnv} />
 						<ZoomHost />
 						<PersonalRoutes computers={computers} onOpenHost={openHost} />
+						<MissionHost computers={computers} onOpenHost={openHost} />
 					</UnreadHost>
 				</DeleteHost>
 			</PersonalContext.Provider>
@@ -1574,6 +1577,7 @@ function Session({
 				onOpenChanges={openChanges}
 				onOpenUsage={paired ? openUsage : null}
 				onOpenSessions={paired ? openSessions : null}
+				onOpenMission={paired ? openMission : null}
 				onOpenCodemap={canCodemap ? openCodemap : null}
 				onOpenArchitecture={canArchitecture ? openArchitecture : null}
 				onMapChanges={canMapHere && changes.length > 0 ? mapChanges : null}

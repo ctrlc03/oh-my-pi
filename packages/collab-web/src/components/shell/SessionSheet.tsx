@@ -96,6 +96,7 @@ export interface SessionSheetProps {
 	/** Usage and all-sessions screens; null when no computer is paired. */
 	onOpenUsage: (() => void) | null;
 	onOpenSessions: (() => void) | null;
+	onOpenMission: (() => void) | null;
 	/** Code map of the session's repository; null unless the paired computer can build one. */
 	onOpenCodemap: (() => void) | null;
 	/** Architecture maps of the session's repository; null unless the paired computer can make them. */
@@ -183,6 +184,7 @@ export function SessionSheet({
 	onOpenChanges,
 	onOpenUsage,
 	onOpenSessions,
+	onOpenMission,
 	onOpenCodemap,
 	onOpenArchitecture,
 	onMapChanges,
@@ -865,6 +867,17 @@ export function SessionSheet({
 						<dd>
 							<button type="button" className="sh-sheet-link" onClick={onOpenSessions}>
 								All projects
+								<ChevronRight size={14} />
+							</button>
+						</dd>
+					</div>
+				)}
+				{onOpenMission && (
+					<div className="sh-sheet-row">
+						<dt>Mission control</dt>
+						<dd>
+							<button type="button" className="sh-sheet-link" onClick={onOpenMission}>
+								What every session is doing
 								<ChevronRight size={14} />
 							</button>
 						</dd>

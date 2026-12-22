@@ -203,6 +203,23 @@ export interface CustomAgentInput {
 	env?: Record<string, string>;
 }
 
+/** What a session is doing: the running turn and tool, and its last few steps (`omp collab list --json`'s `activity`). */
+export interface CollabActivity {
+	/** When the running turn began (epoch ms); absent between turns. */
+	turnStartedAt?: number;
+	/** The tool running now (the most recently started one still running), with the intent the model gave it. */
+	tool?: { name: string; intent?: string; startedAt: number };
+	/** First line of the reply being streamed (at most 160 chars) while no tool runs; absent otherwise. */
+	text?: string;
+	/** Subagents currently running for this session; absent or 0 when none. */
+	subagents?: number;
+	/** The last finished tool steps, oldest first, at most 5. */
+	recent?: { name: string; intent?: string; ok: boolean; at: number }[];
+}
+
+/** What a session that needs an answer asks for, most urgent first: a permission, a question, any other dialog. */
+export type CompanionInputKind = "approval" | "ask" | "dialog";
+
 /** One collab-hosting omp process, as `omp collab list --json` reports it. */
 export interface CompanionHost {
 	instanceId: string;
@@ -218,7 +235,11 @@ export interface CompanionHost {
 	/** null when the host omp predates the field: unknown, not idle. */
 	busy: boolean | null;
 	inputRequired: boolean;
+	/** What the pending question asks for; absent on an omp that predates it (the session still says `inputRequired`). */
+	inputKind?: CompanionInputKind;
 	relayConnected: boolean;
+	/** A background job, service, subagent or queued wake-up runs besides the turn; absent when none does or the host does not say. */
+	backgroundWork?: true;
 	/** Started sandboxed: file tools only, writes confined to `cwd`. Absent from companions that predate it. */
 	sandboxed?: boolean;
 	/** Pushing and pull requests need a passed quiz on the session's changes (`@oh-my-pi/pi-wire/stakes`). Absent from companions that predate it. */
@@ -233,6 +254,8 @@ export interface CompanionHost {
 	personal?: PersonalHostMark["personal"];
 	/** The agent's todo progress; absent while it has no todo list or on an omp that predates it. */
 	todo?: TodoProgress;
+	/** What the session is doing now; absent when there is nothing to report or on an omp that predates it (unknown, not idle). */
+	activity?: CollabActivity;
 	/** The status and note the user gave the session; absent when none was set. */
 	card?: SessionCard;
 }

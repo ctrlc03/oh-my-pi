@@ -7,6 +7,7 @@ import * as path from "node:path";
 import {
 	COLLAB_IDLE_REGISTRY_VERSION,
 	COLLAB_REGISTRY_VERSION,
+	type CollabActivity,
 	type CollabHostPublication,
 	type CollabHostRegistrySource,
 	type CollabHostSnapshot,
@@ -341,6 +342,48 @@ describe("collab registry", () => {
 		await publish(dir, older, { snapshot: () => withoutBusy as CollabHostSnapshot, link: () => null });
 		await publish(dir, makeFixture({ sessionId: "broken-host", busy: "yes" as unknown as boolean }));
 		expect((await listCollabHosts({ dir })).map(host => [host.sessionId, host.busy])).toEqual([["older-host", null]]);
+	});
+
+	it("lists a host's activity, bounded, and drops a malformed one without dropping the row", async () => {
+		const dir = await tempDir();
+		const activity = {
+			turnStartedAt: 1_700_000_100_000,
+			tool: { name: "bash", intent: "Run the tests", startedAt: 1_700_000_101_000 },
+			subagents: 2,
+			recent: [{ name: "read", ok: false, at: 1_700_000_099_000 }],
+		};
+		await publish(dir, makeFixture({ sessionId: "busy-host", activity }));
+		await publish(
+			dir,
+			makeFixture({
+				sessionId: "long-host",
+				activity: { text: `line one\n${"x".repeat(500)}`, tool: { name: "n".repeat(200), startedAt: 1 } },
+			}),
+		);
+		await publish(dir, makeFixture({ sessionId: "plain-host" }));
+		await publish(
+			dir,
+			// A tool that never says when it started: well-typed strings, not an activity.
+			makeFixture({ sessionId: "broken-host", activity: { tool: { name: "bash" } } as unknown as CollabActivity }),
+		);
+		await publish(
+			dir,
+			makeFixture({
+				sessionId: "overfull-host",
+				activity: { recent: Array.from({ length: 6 }, (_, at) => ({ name: "t", ok: true, at })) },
+			}),
+		);
+
+		const byId = new Map((await listCollabHosts({ dir })).map(host => [host.sessionId, host]));
+		expect(byId.get("busy-host")?.activity).toEqual(activity);
+		// The wire carries one line of at most 160 characters, so the newline never reaches a consumer.
+		expect(byId.get("long-host")?.activity?.text).toBe(`line one ${"x".repeat(151)}`);
+		expect(byId.get("long-host")?.activity?.tool?.name).toHaveLength(64);
+		expect(byId.get("plain-host")).not.toHaveProperty("activity");
+		expect(byId.get("broken-host")).toMatchObject({ sessionId: "broken-host" });
+		expect(byId.get("broken-host")).not.toHaveProperty("activity");
+		// A host that reports more steps than the contract allows is cut to the newest five, not dropped.
+		expect(byId.get("overfull-host")?.activity?.recent?.map(step => step.at)).toEqual([1, 2, 3, 4, 5]);
 	});
 
 	it("keeps a legacy host's unclassified input distinct from no input", async () => {

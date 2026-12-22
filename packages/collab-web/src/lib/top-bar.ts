@@ -25,13 +25,14 @@ export interface TopBarButton {
 }
 
 /**
- * Every optional button. Only Agents is on by default, so the bar stays calm: the title, the connection dot, that
- * button and ⋯. It leads because it carries the badge counting active sub-agents. The other actions live in the ⋯
+ * Every optional button. Only Agents and Mission control are on by default, so the bar stays calm: the title, the
+ * connection dot, those buttons and ⋯. Agents leads because it carries the badge counting active sub-agents. The other actions live in the ⋯
  * sheet and the command palette until chosen here. Sparring and Bake-off stand after the buttons a phone's compact
  * bar is most likely to keep (Find, Explorer, Code map, Agents).
  */
 export const TOP_BAR_BUTTONS = [
 	{ id: "agents", label: "Agents", on: true, phone: true },
+	{ id: "mission", label: "Mission control", on: true, phone: true },
 	{ id: "settings", label: "Settings", on: false, phone: false },
 	{ id: "find", label: "Find in session", on: false, phone: true },
 	{ id: "editor", label: "Explorer", on: false, phone: true },

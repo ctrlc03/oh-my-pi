@@ -12,7 +12,7 @@ export const PHONE_QUERY = "(max-width: 640px)";
 /** Wide screens: the folder Map tab is offered (and is the default). */
 export const WIDE_QUERY = "(min-width: 901px)";
 
-/** Live `matchMedia` match, re-rendering when it flips; the width breakpoints are in layout px, so they follow the UI zoom. */
+/** Live `matchMedia` match (false in a server render), re-rendering when it flips; the width breakpoints are in layout px, so they follow the UI zoom. */
 export function useMedia(query: string): boolean {
 	const scaled = scaleQuery(query, useUiZoom());
 	const subscribe = useCallback(
@@ -23,7 +23,11 @@ export function useMedia(query: string): boolean {
 		},
 		[scaled],
 	);
-	return useSyncExternalStore(subscribe, () => matchMedia(scaled).matches);
+	return useSyncExternalStore(
+		subscribe,
+		() => matchMedia(scaled).matches,
+		() => false,
+	);
 }
 
 const KNOWN_LANGS: Record<string, true> = { rust: true, sol: true, noir: true, ts: true, js: true, py: true, go: true };

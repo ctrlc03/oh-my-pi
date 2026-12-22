@@ -27,7 +27,8 @@ it("renders a tool card on a bare page without the export shell", () => {
 	};
 	const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 	const context = createContext({
-		window,
+		// In a browser `window` is the global object: excalidraw, which draws diagrams, reads it from there on load.
+		window: Object.assign(window, { matchMedia }),
 		document,
 		matchMedia,
 		URL,

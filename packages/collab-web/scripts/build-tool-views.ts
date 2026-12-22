@@ -17,7 +17,14 @@ export async function buildToolViews(outFile: string = defaultOutFile): Promise<
 		target: "browser",
 		format: "iife",
 		minify: true,
-		define: { "process.env.NODE_ENV": JSON.stringify("production") },
+		// Hosts load a classic script, where `import.meta` (excalidraw's worker URL, jotai's `import.meta.env`) is a
+		// SyntaxError; `__dirname` would be inlined as this checkout's path. As in build-export-viewer.ts.
+		define: {
+			"process.env.NODE_ENV": JSON.stringify("production"),
+			"import.meta.url": "undefined",
+			"import.meta.env": "undefined",
+			__dirname: JSON.stringify("/"),
+		},
 	});
 	if (!result.success) throw new AggregateError(result.logs, "Tool views bundle failed");
 

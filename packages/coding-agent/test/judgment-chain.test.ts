@@ -1455,13 +1455,13 @@ describe("describeJudge", () => {
 	it("describes a model the built-in priority list picked, with no judge role assigned, as not explicit", () => {
 		const settings = Settings.isolated();
 		// The built-in `judge` role defaults name the pinned OpenRouter jev release.
-		const registry = makeRegistry([{ ...OPENROUTER_JEV, id: "typesafe/jev-1.14" } as Model<Api>], {
+		const registry = makeRegistry([{ ...OPENROUTER_JEV, id: "typesafe/jev-1.16" } as Model<Api>], {
 			openrouter: "or-key",
 		});
 		expect(describeJudge(settings, registry)).toEqual({
 			kind: "native",
 			explicit: false,
-			label: "openrouter/typesafe/jev-1.14",
+			label: "openrouter/typesafe/jev-1.16",
 		});
 	});
 

@@ -10,6 +10,24 @@
 ### Changed
 
 - `SessionSpend` (`state.spend`) reports the host's `session.maxCost` cost gate: `costUsd`, `maxCostUsd?` and `capped`. `tokens` and `maxTokens` are removed (the host's token cap no longer exists); hosts that predate the change still send them and guests ignore them, and `maxCostUsd` is optional because such hosts could cap tokens only.
+## [19.8.7] - 2026-12-21
+
+### Added
+
+- Added `TspMarkdownProps.links` so applications using Tern’s `links` feature can specify which URL schemes they handle themselves ([#23683](https://github.com/can1357/oh-my-pi/pull/23683) by [@materemias](https://github.com/materemias)).
+
+## [19.8.0] - 2026-12-17
+
+### Breaking Changes
+
+- Removed `DEFAULT_SPOTLIGHT_URL`. The Spotlight endpoint is now derived from `STENCIL_CLOUD_URL`.
+
+## [19.7.1] - 2026-12-17
+
+### Added
+
+- TSP overlays now accept `meta` for muted text after the title and `end` for a child at the end of the title row.
+- TSP `editor` and `input` components can now use the `hold` prop to specify which keys to track. The terminal emits a `hold` event when a tracked key hold begins and again when it ends.
 
 ## [19.7.0] - 2026-12-15
 

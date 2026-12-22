@@ -544,6 +544,8 @@ export function createTerminals(options: TerminalsOptions): Terminals {
 					return false;
 				}
 			});
+			// Bound once the shell has started; output that arrives before that has no terminal to land in yet.
+			// oxlint-disable-next-line prefer-const
 			let terminal: Terminal | undefined;
 			const proc = startShell(program, session.cwd, cols, rows, bytes => {
 				if (terminal) onData(terminal, bytes);

@@ -17,7 +17,7 @@ function sh(cwd: string, command: string, env: Record<string, string> = {}): { c
 		stdout: "pipe",
 		stderr: "pipe",
 	});
-	return { code: proc.exitCode, out: `${proc.stdout}${proc.stderr}` };
+	return { code: proc.exitCode ?? -1, out: `${proc.stdout}${proc.stderr}` };
 }
 
 /** A bare "server" repo, a checkout of it, and the files publish.sh reads. */

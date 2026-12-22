@@ -773,11 +773,11 @@ describe("ExtensionRunner", () => {
 			]);
 		});
 
-		it("passes response metadata to after_provider_response handlers and reports their errors without throwing", async () => {
+		it("passes response metadata including the signing credential to after_provider_response handlers", async () => {
 			const { runner, errors } = await setup({
 				"response.ts": ext(`
-					pi.on("after_provider_response", ({ status, headers, requestId, metadata }) => {
-						globalThis.__rec.push({ status, headers, requestId, metadata });
+					pi.on("after_provider_response", ({ status, headers, requestId, metadata, credentialId }) => {
+						globalThis.__rec.push({ status, headers, requestId, metadata, credentialId });
 					});
 					pi.on("after_provider_response", async () => { throw new Error("response failed"); });
 					pi.on("after_provider_response", event => { globalThis.__rec.push({ afterError: event.status }); });`),
@@ -787,6 +787,7 @@ describe("ExtensionRunner", () => {
 				headers: { "x-request-id": "req_123", "content-type": "text/event-stream" },
 				requestId: "req_123",
 				metadata: { provider: "test" },
+				credentialId: 42,
 			};
 			await runner.emitAfterProviderResponse(response);
 			expect(rec).toEqual([response, { afterError: 202 }]);
@@ -1648,6 +1649,7 @@ describe("ExtensionRunner", () => {
 				expect.objectContaining({
 					signal: expect.any(AbortSignal),
 					approval: expect.objectContaining({ tool: "dangerous_tool" }),
+					toolCallId: "call",
 				}),
 			);
 		});
@@ -1728,7 +1730,7 @@ describe("ExtensionRunner", () => {
 			expect(select).toHaveBeenLastCalledWith(
 				expect.any(String),
 				["Approve", "Deny"],
-				expect.objectContaining({ signal: expect.any(AbortSignal) }),
+				expect.objectContaining({ signal: expect.any(AbortSignal), toolCallId: "call-critical" }),
 			);
 			// A new session starts without the grant.
 			await sessionManager.newSession();
@@ -1810,8 +1812,10 @@ describe("ExtensionRunner", () => {
 			const runner = new ExtensionRunner([], new ExtensionRuntime(), tempDir.path(), persistent, modelRegistry);
 			const onDiskAtPrompt: unknown[][] = [];
 			const answers = ["Approve", "Deny"];
-			selectWith(runner, async () => {
+			const dialogOptions: (ExtensionUIDialogOptions | undefined)[] = [];
+			selectWith(runner, async (_title, _options, options) => {
 				onDiskAtPrompt.push(records());
+				dialogOptions.push(options);
 				return answers.shift();
 			});
 			const wrapper = wrap(approvalTool, runner);
@@ -1842,6 +1846,8 @@ describe("ExtensionRunner", () => {
 				parentToolCallId: "eval-call",
 			});
 			expect(onDiskAtPrompt).toEqual([[approvedRequest], [approvedRequest, approvedResolution, deniedRequest]]);
+			// The prompt names the call it gates, and for an eval-dispatched call the eval call too.
+			expect(dialogOptions[1]).toMatchObject({ toolCallId: "call-denied", parentToolCallId: "eval-call" });
 			expect(records()).toEqual([
 				approvedRequest,
 				approvedResolution,

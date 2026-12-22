@@ -53,7 +53,13 @@
 #
 # Runs on Linux (CI) and macOS (a local release build).
 #
-# Usage: scripts/ci-macos-sign.sh <path-to-binary>
+# loadable Mach-O dylibs (pi_natives.darwin-*.node) share this script: they
+# are signed like the binary but without entitlements (they apply only to a
+# process's main executable), then notarized the same way, so
+# Gatekeeper accepts them even when a browser-spawned process was the first
+# to unpack them and they inherited com.apple.quarantine (issue #22863).
+#
+# Usage: scripts/ci-macos-sign.sh <path-to-binary-or-native-addon>
 
 set -euo pipefail
 
@@ -121,7 +127,13 @@ else
 fi
 tar -xzf "$tarball" -C "$WORKDIR" --strip-components=1
 RCODESIGN="$WORKDIR/rcodesign"
-sign=("$RCODESIGN" sign --binary-identifier "$(basename "$BINARY")" --entitlements-xml-file "$ENTITLEMENTS")
+# Native addons (pi_natives.*.node) are loadable Mach-O dylibs: entitlements
+# apply only to a process's main executable, so they are signed without them.
+if [[ "$(basename "$BINARY")" == pi_natives.*.node ]]; then
+	sign=("$RCODESIGN" sign --binary-identifier "$(basename "$BINARY")")
+else
+	sign=("$RCODESIGN" sign --binary-identifier "$(basename "$BINARY")" --entitlements-xml-file "$ENTITLEMENTS")
+fi
 
 if ((!developer_id)) && [[ -n "${OMP_MACOS_SIGNING_PEM:-}${OMP_MACOS_SIGNING_PEM_FILE:-}" ]]; then
 	PEM_PATH="$WORKDIR/signing.pem"

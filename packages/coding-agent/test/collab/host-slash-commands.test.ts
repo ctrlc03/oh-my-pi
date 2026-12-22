@@ -489,9 +489,7 @@ describe("collab slash command dispatch", () => {
 		guest.socket.send({ t: "prompt", text: "/plan /ext-only prod" });
 		expect(await errorAt(guest, 0)).toBe("/ext-only is a host command and can only be run on the host");
 		guest.socket.send({ t: "prompt", text: "/plan /exit" });
-		expect(await errorAt(guest, 1)).toBe(
-			"/plan: plan mode is already on; change it from the host terminal",
-		);
+		expect(await errorAt(guest, 1)).toBe("/plan: plan mode is already on; change it from the host terminal");
 		expect(harness.hostInputs).toEqual([]);
 		expect(harness.prompts).toEqual([]);
 	});
@@ -515,9 +513,7 @@ describe("collab slash command dispatch", () => {
 		const guest = await startAndJoin();
 		harness.state.planModeEnabled = true;
 		guest.socket.send({ t: "prompt", text: "/plan" });
-		expect(await errorAt(guest, 0)).toBe(
-			"/plan: plan mode is already on; change it from the host terminal",
-		);
+		expect(await errorAt(guest, 0)).toBe("/plan: plan mode is already on; change it from the host terminal");
 		harness.state.planModeEnabled = false;
 		harness.state.goalModeEnabled = true;
 		guest.socket.send({ t: "prompt", text: "/plan do it" });

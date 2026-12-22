@@ -121,7 +121,8 @@ export function applyPreferredAccounts(
 			.list(provider)
 			.find(
 				row =>
-					row.credential.type === "oauth" && resolveCredentialIdentityKey(provider, row.credential) === identityKey,
+					row.credential.type === "oauth" &&
+					resolveCredentialIdentityKey(provider, row.credential) === identityKey,
 			);
 		if (stored) authStorage.sessions.pin(provider, sessionId, stored.id);
 	}

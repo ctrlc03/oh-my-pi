@@ -262,8 +262,8 @@ function WorktreeForm({
 									? "You are told when some are ready and nothing is removed until you say so."
 									: "They are removed without asking."
 							}`}{" "}
-					Never a worktree with uncommitted changes or one a session is running in; a branch always stays.
-					Checked every few minutes.
+					Never a worktree with uncommitted changes or one a session is running in; a branch always stays. Checked
+					every few minutes.
 				</span>
 			</div>
 			{current.settings.cleanup.mode === "ask" && current.due !== undefined && (
@@ -523,7 +523,8 @@ function DueWorktreesList({
 										</span>
 									</span>
 									<span className="sh-field-hint">
-										{dueReason(tree)} · {tree.branch ?? "detached HEAD"} · last used {relTime(tree.lastActivity)}
+										{dueReason(tree)} · {tree.branch ?? "detached HEAD"} · last used{" "}
+										{relTime(tree.lastActivity)}
 									</span>
 									<span className="sh-field-hint sh-disk-path">{tree.path}</span>
 								</span>

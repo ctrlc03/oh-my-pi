@@ -19,7 +19,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getAgentDir, logger } from "@oh-my-pi/pi-utils";
 import type { CollabApprovalChoiceKind, CollabUiApproval } from "@oh-my-pi/pi-wire";
-import type { ExtensionApprovalPrompt, ExtensionUIContext } from "../extensibility/extensions/types";
+import type {
+	ExtensionApprovalPrompt,
+	ExtensionUIContext,
+	ExtensionUIDialogOptions,
+} from "../extensibility/extensions/types";
 import {
 	commandMatchesBashApprovalPattern,
 	commandAnySegmentMatchesBashApprovalPattern,
@@ -550,6 +554,8 @@ export interface AskToolApprovalOptions {
 	session: GrantSession;
 	/** The call's abort signal: closes the prompt so aborting the turn never waits on one nobody can answer. */
 	signal?: AbortSignal;
+	/** The tool call the prompt gates (and the eval or `bash` call that dispatched it), for hosts that show the prompt on it. */
+	call?: Pick<ExtensionUIDialogOptions, "toolCallId" | "parentToolCallId">;
 }
 
 function choiceFromLabel(label: string | undefined): CollabApprovalChoiceKind {
@@ -566,6 +572,10 @@ function choiceFromLabel(label: string | undefined): CollabApprovalChoiceKind {
  */
 export async function askToolApproval(options: AskToolApprovalOptions): Promise<ToolApprovalOutcome> {
 	const { ui, prompt, tool, rules, store, guestsCanSaveProject, session, signal } = options;
+	const call = {
+		...(options.call?.toolCallId !== undefined && { toolCallId: options.call.toolCallId }),
+		...(options.call?.parentToolCallId !== undefined && { parentToolCallId: options.call.parentToolCallId }),
+	};
 	const answer: { source: "local" | "remote" } = { source: "local" };
 	const onAnswer = (answered: "local" | "remote"): void => {
 		answer.source = answered;
@@ -575,8 +585,8 @@ export async function askToolApproval(options: AskToolApprovalOptions): Promise<
 	if (rules.length === 0 || !store) {
 		// The host's approval dialog when it has one (Ctrl+Enter approves); a plain select elsewhere.
 		const approved = ui.approve
-			? (await ui.approve(prompt, { onAnswer, signal })) !== "deny"
-			: (await ui.select(prompt.full, [LEGACY_APPROVE, "Deny"], { onAnswer, signal })) === LEGACY_APPROVE;
+			? (await ui.approve(prompt, { onAnswer, signal, ...call })) !== "deny"
+			: (await ui.select(prompt.full, [LEGACY_APPROVE, "Deny"], { onAnswer, signal, ...call })) === LEGACY_APPROVE;
 		return { approved, by: by(), choice: approved ? "once" : "deny", saved: [] };
 	}
 
@@ -593,6 +603,7 @@ export async function askToolApproval(options: AskToolApprovalOptions): Promise<
 			approval,
 			onAnswer,
 			signal,
+			...call,
 		}),
 	);
 	let choice = chosen;

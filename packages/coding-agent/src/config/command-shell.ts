@@ -113,10 +113,10 @@ function preview(command: string): string {
 	return flat.length <= COMMAND_PREVIEW_CHARS ? flat : `${flat.slice(0, COMMAND_PREVIEW_CHARS - 1)}…`;
 }
 
-function capOutput(output: string): string {
-	return output.length <= MAX_SHELL_OUTPUT_CHARS
-		? output
-		: `${output.slice(0, MAX_SHELL_OUTPUT_CHARS)}\n… (output truncated)`;
+/** `output` cut to {@link MAX_SHELL_OUTPUT_CHARS}, marked when cut here or already `truncated` by the executor. */
+function capOutput(output: string, truncated: boolean): string {
+	if (output.length > MAX_SHELL_OUTPUT_CHARS) return `${output.slice(0, MAX_SHELL_OUTPUT_CHARS)}\n… (output truncated)`;
+	return truncated ? `${output}\n… (output truncated)` : output;
 }
 
 export interface CommandShellOptions {
@@ -187,12 +187,20 @@ export class CommandShellExpansion {
 
 	/** Run the captured commands and splice their output into `text`. A failed command contributes its error text. */
 	async resolve(text: string): Promise<string> {
-		if (this.#commands.length === 0) return text;
+		return (await this.fill())(text);
+	}
+
+	/**
+	 * Run the captured commands once; the returned function splices their output into any text carrying their
+	 * placeholders (a prompt split into the parts of its rich document). A failed command contributes its error text.
+	 */
+	async fill(): Promise<(text: string) => string> {
+		if (this.#commands.length === 0) return text => text;
 		const outputs: string[] = [];
 		for (const command of this.#commands) outputs.push(await this.#run(command));
 		this.#ran = [...this.#commands];
 		const pattern = new RegExp(`${PLACEHOLDER_OPEN}${this.#nonce}:(\\d+)${PLACEHOLDER_CLOSE}`, "g");
-		return text.replace(pattern, (_match, index: string) => outputs[Number(index)] ?? "");
+		return text => text.replace(pattern, (_match, index: string) => outputs[Number(index)] ?? "");
 	}
 
 	/** Notices describing what ran and what was held back; empty when the expansion touched no shell. */
@@ -225,7 +233,7 @@ export class CommandShellExpansion {
 				signal,
 				env: command.env,
 			});
-			const output = capOutput(result.output.replace(/\s+$/, ""));
+			const output = capOutput(result.output.replace(/\s+$/, ""), result.truncated);
 			let failure: string | undefined;
 			if (result.timedOut) failure = `timed out after ${timeoutMs}ms`;
 			else if (result.cancelled) failure = "was cancelled";

@@ -47,6 +47,7 @@ import { parseCompactArgs } from "../session/compaction";
 import { toWireEvent } from "../session/loop-end-wire";
 import { stripImagesFromMessage, USER_INTERRUPT_LABEL } from "../session/messages";
 import { describeFileRestore } from "../session/file-snapshots";
+import { describeFallbackApplied } from "../session/retry-fallback-reason";
 import type { SessionEntry as StoredSessionEntry } from "../session/session-entries";
 import { isUserRequestEntry } from "../session/transcript/transcript-entry";
 import { executeBuiltinSlashCommand } from "../slash-commands/builtin-registry";
@@ -868,6 +869,12 @@ export class CollabHost {
 			if (isWireAgentEvent(wireEvent)) this.#broadcastEvent(wireEvent);
 			this.#onEventForState(event);
 			this.#usageLimits?.observe(event);
+			// `retry_fallback_applied` is not a wire event, so a guest never sees the warning the host terminal draws for
+			// it. Guests get the same text as a source-less notice, which they draw as the host does. It goes to guests
+			// only: `session.emitNotice` would make the host terminal draw the warning a second time.
+			if (event.type === "retry_fallback_applied" && this.#broadcastAllowed()) {
+				this.#broadcastEvent({ type: "notice", level: "warning", message: describeFallbackApplied(event) });
+			}
 		});
 		this.#usageLimits = this.#createUsageLimits();
 		this.#usageLimits.start();

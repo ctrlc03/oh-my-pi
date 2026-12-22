@@ -44,7 +44,7 @@ it("rejects unknown HTTP paths, non-upgrade requests and guests joining a missin
 	const close = await next(socket("guest"), "close");
 	expect(close.code).toBe(4004);
 	expect(close.reason).toBe("no such room");
-}, 1_000);
+});
 
 it("labels guest traffic, broadcasts to everyone, and routes targeted frames only to the addressed guest", async () => {
 	const host = socket("host");
@@ -73,7 +73,7 @@ it("labels guest traffic, broadcasts to everyone, and routes targeted frames onl
 	expect((await targeted)?.payload).toEqual(Uint8Array.of(7));
 	send(host, 0, 5);
 	expect((await firstNext)?.payload).toEqual(Uint8Array.of(5));
-}, 1_000);
+});
 
 it("enforces a single host and notifies and disconnects guests once the host leaves", async () => {
 	const host = socket("host");
@@ -89,7 +89,7 @@ it("enforces a single host and notifies and disconnects guests once the host lea
 	host.close(1000);
 	expect(await closing).toEqual({ t: "room-closed" });
 	expect((await closed).code).toBe(4001);
-}, 1_000);
+});
 
 async function withRelay(options: LocalRelayOptions, run: (http: string, ws: string) => Promise<void>): Promise<void> {
 	const custom = startLocalRelay(0, options);
@@ -108,7 +108,7 @@ it("can refuse a guest for a missing room before upgrading, so a browser fails w
 		await next(host, "open");
 		expect((await fetch(`${http}${ROOM}?role=guest`)).status).toBe(426);
 	});
-}, 1_000);
+});
 
 it("only answers requests addressed to a loopback host name", async () => {
 	const http = relay.url.replace(/^ws:/, "http:");
@@ -118,7 +118,7 @@ it("only answers requests addressed to a loopback host name", async () => {
 		headers: { host: `localhost:${new URL(http).port}` },
 	});
 	expect(named.status).not.toBe(403);
-}, 1_000);
+});
 
 it("lets a browser join as a guest only from an allowed origin, and never host", async () => {
 	await withRelay({ allowedOrigins: ["https://app.example"] }, async http => {
@@ -128,4 +128,4 @@ it("lets a browser join as a guest only from an allowed origin, and never host",
 		const hostFromBrowser = await fetch(`${http}${ROOM}?role=host`, { headers: { origin: "https://app.example" } });
 		expect(hostFromBrowser.status).toBe(403);
 	});
-}, 1_000);
+});

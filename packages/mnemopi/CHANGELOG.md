@@ -9,6 +9,12 @@
 - Added permanent retention: `workingMemoryLimit: Infinity` and `degradeEpisodic: false` keep every row, and invalidation is recorded with `invalid_by`.
 - Added provenance: `provenance`, `authorId` / `authorType` on writes, `excludeAuthorTypes` on recall (facts derived from excluded rows are excluded too), duplicate merging and consolidation per author, and `TRUSTED` / `UNTRUSTED` trust tiers.
 - Rows pinned (`metadata.pinned`) or retracted by the owner can no longer be invalidated, updated or forgotten; added `getPinned()`, and `get()` now returns `author_id`, `author_type` and `trust_tier`.
+## [19.8.7] - 2026-12-21
+
+### Changed
+
+- Improved memory recall speed for multi-word queries that match many memories ([#23009](https://github.com/can1357/oh-my-pi/pull/23009) by [@itskaism](https://github.com/itskaism)).
+
 ## [19.5.1] - 2026-12-11
 
 ### Fixed

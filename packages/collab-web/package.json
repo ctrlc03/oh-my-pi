@@ -41,6 +41,7 @@
 		"relay": "bun scripts/local-relay.ts",
 		"build": "bun scripts/build-app.ts",
 		"gen:export-viewer": "bun scripts/build-export-viewer.ts",
+		"gen:tool-views": "bun scripts/build-tool-views.ts",
 		"prepack": "bun run build",
 		"test": "bun test --parallel",
 		"e2e:personal": "OMP_E2E_PERSONAL=1 bun test test/e2e-personal --timeout 600000",

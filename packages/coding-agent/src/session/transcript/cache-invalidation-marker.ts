@@ -83,4 +83,3 @@ export function detectCacheInvalidation(prev: Usage | undefined, current: Usage)
 	if (reprocessedTokens < MIN_CACHE_FOOTPRINT) return undefined;
 	return { reprocessedTokens };
 }
-

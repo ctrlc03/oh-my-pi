@@ -636,6 +636,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 										guestsCanSaveProject: guestsCanSaveApprovals,
 										session: grantSession,
 										signal: options?.signal,
+										call: options,
 									});
 									return savedOutcome.approved ? "once" : "deny";
 								},

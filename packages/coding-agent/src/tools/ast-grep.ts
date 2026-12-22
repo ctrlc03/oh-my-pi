@@ -31,6 +31,7 @@ import { type FileMatchSection, formatFileMatches } from "./grouped-file-output"
 import { formatMatchLine } from "./match-line-format";
 import { createPathRuleFilter, searchRootApproval, searchRootCandidates } from "./path-rules";
 import {
+	expandDelimitedPathEntries,
 	parseSearchPath,
 	relativeSearchResultPath,
 	resolveSearchResultPath,
@@ -213,7 +214,10 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 				tier: resolveToolTier(this, params),
 			});
 			const filesystem = urlFilesystem.shellFilesystem();
-			const rawPaths = scopedPaths.length > 0 ? scopedPaths : ["."];
+			const rawPaths = await expandDelimitedPathEntries(
+				scopedPaths.length > 0 ? scopedPaths : ["."],
+				this.session.cwd,
+			);
 			const materializedUrlPaths = new Set<string>();
 			const { searchPath, scopePath, isDirectory, multiTargets, globFilter } = await resolveToolSearchScope({
 				rawPaths,

@@ -166,12 +166,19 @@ export async function createMockSettle(options: {
 				const refused: { path: string; reason: string }[] = [];
 				const removed: string[] = [];
 				for (const target of new Set(request.paths)) {
-					if (target === refusedPath) refused.push({ path: target, reason: "the worktree has uncommitted changes" });
+					if (target === refusedPath)
+						refused.push({ path: target, reason: "the worktree has uncommitted changes" });
 					else if (fakeDue.some(tree => tree.path === target)) removed.push(target);
 					else refused.push({ path: target, reason: "the worktree is gone" });
 				}
 				fakeDue = fakeDue.filter(tree => !removed.includes(tree.path));
-				return { t: "worktree-cleanup", reqId: request.reqId, removed, refused, due: { trees: fakeDue, checkedAt } };
+				return {
+					t: "worktree-cleanup",
+					reqId: request.reqId,
+					removed,
+					refused,
+					due: { trees: fakeDue, checkedAt },
+				};
 			}
 			if (request.t !== "git-settings") throw new Error(`the mock companion does not answer ${request.t}`);
 			if (request.settings !== undefined) {

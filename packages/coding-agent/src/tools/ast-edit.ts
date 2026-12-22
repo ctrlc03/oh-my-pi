@@ -30,6 +30,7 @@ import { createFileRecorder, formatResultPath, resultSnapshotPath } from "./file
 import { formatGroupedFiles } from "./grouped-file-output";
 
 import {
+	expandDelimitedPathEntries,
 	formatPathRelativeToCwd,
 	relativeSearchResultPath,
 	resolveSearchResultPath,
@@ -306,7 +307,7 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 			const tier = resolveToolTier(this, params);
 			const urlFilesystem = new InternalUrlFilesystem({ context: resolveContext, tier });
 			const scope = await resolveToolSearchScope({
-				rawPaths: params.paths,
+				rawPaths: await expandDelimitedPathEntries(params.paths, this.session.cwd),
 				cwd: this.session.cwd,
 				internalUrlAction: "rewrite",
 				filesystem: urlFilesystem,

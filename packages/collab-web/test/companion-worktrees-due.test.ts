@@ -71,7 +71,8 @@ afterEach(async () => {
 });
 
 /** Branches starting with `done` have a merged pull request; the others an open one. */
-const prState = async (_root: string, branch: string) => (branch.startsWith("done") ? ("MERGED" as const) : ("OPEN" as const));
+const prState = async (_root: string, branch: string) =>
+	branch.startsWith("done") ? ("MERGED" as const) : ("OPEN" as const);
 const cleanup = (mode: GitFlowFile["settings"]["cleanup"]["mode"]) => ({ mode, days: 14 });
 
 const find = (runningCwds: string[] = [], now = Date.now()) =>
@@ -103,7 +104,9 @@ describe("cleanup settings", () => {
 	it("reads the automatic modes of older settings as auto and keeps their days", () => {
 		for (const old of ["merged", "inactive"]) {
 			for (const strict of [true, false]) {
-				expect(parseGitFlowSettings({ ...DEFAULT_GIT_FLOW_SETTINGS, cleanup: { mode: old, days: 30 } }, strict).cleanup).toEqual({
+				expect(
+					parseGitFlowSettings({ ...DEFAULT_GIT_FLOW_SETTINGS, cleanup: { mode: old, days: 30 } }, strict).cleanup,
+				).toEqual({
 					mode: "auto",
 					days: 30,
 				});
@@ -117,7 +120,9 @@ describe("cleanup settings", () => {
 			mode: "off",
 			days: 3,
 		});
-		expect(() => parseGitFlowSettings({ ...DEFAULT_GIT_FLOW_SETTINGS, cleanup: { mode: "sometimes", days: 3 } }, true)).toThrow("invalid cleanup");
+		expect(() =>
+			parseGitFlowSettings({ ...DEFAULT_GIT_FLOW_SETTINGS, cleanup: { mode: "sometimes", days: 3 } }, true),
+		).toThrow("invalid cleanup");
 	});
 });
 

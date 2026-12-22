@@ -1,6 +1,6 @@
 {
 	"name": "@oh-my-pi/pi-mnemopi",
-	"version": "19.7.0",
+	"version": "19.8.9",
 	"description": "Local SQLite memory engine for omp agents",
 	"keywords": [
 		"agent",

@@ -728,7 +728,10 @@ export const MAX_REMOVE_PATHS = MAX_SWEEP;
  * Remove the worktrees at `paths`, which the user picked from a list of due ones, after checking every condition
  * again: one that became dirty, got a session in it, or is otherwise no longer due is refused with the reason.
  */
-export async function removeDueWorktrees(paths: readonly string[], options: RemoveDueOptions): Promise<RemoveDueResult> {
+export async function removeDueWorktrees(
+	paths: readonly string[],
+	options: RemoveDueOptions,
+): Promise<RemoveDueResult> {
 	const result: RemoveDueResult = { removed: [], refused: [] };
 	const ctx: CleanupContext = {
 		days: options.cleanup.days,
@@ -890,7 +893,8 @@ export function dueNotice(
 	days: number,
 ): { title: string; body: string; tag: string; open: string } {
 	const measured = trees.reduce((sum, tree) => sum + (tree.sizeBytes ?? 0), 0);
-	const size = measured > 0 ? ` (${trees.some(tree => tree.sizeBytes === null) ? "at least " : ""}${gb(measured)})` : "";
+	const size =
+		measured > 0 ? ` (${trees.some(tree => tree.sizeBytes === null) ? "at least " : ""}${gb(measured)})` : "";
 	return {
 		title: `${machine} has worktrees to clean up`,
 		body: `${trees.length} worktree${trees.length === 1 ? "" : "s"}${size} merged or unused for ${days} days. Tap to review; nothing is removed until you say so.`,

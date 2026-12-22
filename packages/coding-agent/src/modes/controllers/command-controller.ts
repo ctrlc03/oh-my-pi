@@ -304,6 +304,7 @@ export class CommandController {
 		const sheet = this.ctx.shell.overlays.show(() => reportSheetView(content, frame), {
 			focus: root => focus ?? root,
 			mouse: "off",
+			blockUnderlyingFocus: !this.ctx.shell.native(),
 			// Closed from outside the report (the overlay stack was cleared): forget it.
 			onClose: () => {
 				if (this.#report?.sheet !== sheet) return;
@@ -3100,7 +3101,8 @@ export function renderUsageReports(
 				group,
 				sortedLimits,
 				sortedReports,
-				amountText: formatAggregateAmount(sortedLimits),
+				amountText:
+					(sortedLimits.length === 1 && formatAllowance(sortedLimits[0]!)) || formatAggregateAmount(sortedLimits),
 			};
 		});
 

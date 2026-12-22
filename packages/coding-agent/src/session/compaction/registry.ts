@@ -67,6 +67,7 @@ export const COMPACTION_METHOD_DEFS: readonly CompactionMethodDef[] = [
 		autoAction: "spotlight",
 		engineStrategy: "spotlight",
 		manualOverrides: { methodOrder: ["spotlight"] },
+		condition: "spotlightEnabled",
 	},
 	{
 		value: "shake",
@@ -107,10 +108,11 @@ const METHOD_DEF_BY_ID: Record<CompactionMethod, CompactionMethodDef> = Object.f
 ) as Record<CompactionMethod, CompactionMethodDef>;
 
 /** Choices presented by the ordered compaction-method settings (`methodOrder` and `idleMethodOrder`). */
-export const COMPACTION_METHOD_CHOICES = COMPACTION_METHOD_DEFS.map(({ value, label, description }) => ({
+export const COMPACTION_METHOD_CHOICES = COMPACTION_METHOD_DEFS.map(({ value, label, description, condition }) => ({
 	value,
 	label,
 	description,
+	condition,
 }));
 
 /** Default threshold/overflow fallback order: server-native first, then local/fast methods, portable summary last. */

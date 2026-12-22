@@ -1,11 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { SessionHeader } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { findMostRecentSession, resolveResumableSession } from "@oh-my-pi/pi-coding-agent/session/session-listing";
+import {
+	findMostRecentSession,
+	listSessions,
+	resolveResumableSession,
+	resolveResumeTarget,
+} from "@oh-my-pi/pi-coding-agent/session/session-listing";
 import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
 import { getSessionsDir, removeSyncWithRetries } from "@oh-my-pi/pi-utils";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 import { makeAssistantMessage } from "./helpers";
@@ -73,6 +79,35 @@ describe("resolveResumableSession", () => {
 		const match = await resolveResumableSession(query, "/tmp/project", sessionDir);
 		expect(match?.session.id).toBe(expected);
 		if (expected) expect(match?.scope).toBe("local");
+	});
+
+	it("never reads past the start of a session to find one, and leaves listings their first prompt", async () => {
+		const ids = ["019a0000-0000-7000-8000-000000000001", "019a0000-0000-7000-8000-000000000002"];
+		// The first prompt sits past the prefix a scan reads, so a listing has to read the file to it.
+		const filler = JSON.stringify({ type: "custom", id: "f", parentId: null, data: "x".repeat(16_384) });
+		for (const [i, id] of ids.entries()) {
+			fs.writeFileSync(
+				path.join(sessionDir, `2025-01-0${i + 1}T00-00-00-000Z_${id}.jsonl`),
+				`${header(id)}\n${filler}\n${userMsg({ id: "m1", parentId: "f" })}\n`,
+			);
+		}
+		const scanLines = vi.spyOn(FileSessionStorage.prototype, "scanLines");
+		try {
+			for (const id of ids) expect((await resolveResumeTarget(id, "/tmp", sessionDir))?.session.id).toBe(id);
+			expect(scanLines).not.toHaveBeenCalled();
+			const listed = await listSessions(sessionDir, new FileSessionStorage());
+			expect(listed.map(session => session.firstMessage)).toEqual(["hello", "hello"]);
+		} finally {
+			scanLines.mockRestore();
+		}
+	});
+
+	it("finds a session by the id its file holds when the file is named after another", async () => {
+		const [named, held] = ["019a0000-0000-7000-8000-00000000000a", "019a0000-0000-7000-8000-00000000000b"];
+		const file = `2025-01-01T00-00-00-000Z_${named}.jsonl`;
+		writeSession(file, "/tmp", held);
+		const match = await resolveResumableSession(held, "/tmp", sessionDir);
+		expect(match && path.basename(match.session.path)).toBe(file);
 	});
 });
 

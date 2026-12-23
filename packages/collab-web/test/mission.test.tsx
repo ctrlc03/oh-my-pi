@@ -7,6 +7,7 @@ import type { ComputerHandle } from "../src/lib/computers";
 import {
 	activityLine,
 	agoLabel,
+	bySpeed,
 	collectMission,
 	elapsedLabel,
 	MISSION_STATES,
@@ -100,6 +101,25 @@ describe("summaryText", () => {
 		]);
 		expect(summaryText(missionCounts(sessions))).toBe("2 working · 1 needs you · 1 idle");
 		expect(summaryText(missionCounts([]))).toBe("No sessions");
+	});
+});
+
+describe("bySpeed", () => {
+	it("puts the fastest first across states and the unmeasured last, and does not swap equal readings", () => {
+		const { sessions } = collectMission([
+			computer("mac", [
+				host("unmeasured", { busy: true }),
+				host("slow", { busy: true, speed: { requests: 9, tokensPerSecond: 52 } }),
+				host("even-a", { speed: { requests: 9, tokensPerSecond: 119.6 } }),
+				host("even-b", { speed: { requests: 9, tokensPerSecond: 120.4 } }),
+			]),
+		]);
+		expect(bySpeed(sessions).map(session => session.host.instanceId)).toEqual([
+			"even-a",
+			"even-b",
+			"slow",
+			"unmeasured",
+		]);
 	});
 });
 

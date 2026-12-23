@@ -36,6 +36,13 @@ describe("CollabActivityTracker", () => {
 		expect(setup().tracker.snapshot(0)).toBeUndefined();
 	});
 
+	it("knows a turn that began before it did, until that turn ends", () => {
+		const tracker = new CollabActivityTracker(() => 2_000, 500);
+		expect(tracker.snapshot(0)).toEqual({ turnStartedAt: 500 });
+		tracker.observe({ type: "agent_end", messages: [] } as unknown as AgentSessionEvent);
+		expect(tracker.snapshot(0)).toBeUndefined();
+	});
+
 	it("follows a turn from start to end, keeping only the finished steps", () => {
 		const { tracker, feed } = setup();
 		feed({ type: "agent_start" });

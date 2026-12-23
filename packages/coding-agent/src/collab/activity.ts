@@ -37,8 +37,10 @@ export class CollabActivityTracker {
 
 	readonly #now: () => number;
 
-	constructor(now: () => number = Date.now) {
+	/** `turnStartedAt`: when the turn already running began, for a tracker that starts too late to see its `agent_start`. */
+	constructor(now: () => number = Date.now, turnStartedAt?: number) {
 		this.#now = now;
+		this.#turnStartedAt = turnStartedAt;
 	}
 
 	observe(event: AgentSessionEvent): void {

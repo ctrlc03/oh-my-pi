@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { BlockTime } from "./BlockTime";
 
 /** Collapsed thinking block that expands on click; shared by the collab transcript and the browser-relay panel. */
 export function ThinkingBlock({
@@ -18,6 +19,7 @@ export function ThinkingBlock({
 			<button type="button" className="tr-think-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
 				<ChevronRight size={11} className={`tr-chev${open ? " tr-chev--open" : ""}`} />
 				thinking{redacted ? " · redacted" : ""}
+				<BlockTime />
 			</button>
 			{open && <div className="tr-think-body">{redacted ? "(redacted by provider)" : text}</div>}
 		</div>

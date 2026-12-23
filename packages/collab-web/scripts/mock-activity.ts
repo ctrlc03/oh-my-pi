@@ -111,19 +111,38 @@ export interface MockActivity {
 
 export function createMockActivity(startedAt: number): MockActivity {
 	const scripts: Record<string, Script> = {
-		"inst-1": { steps: REFACTOR, mode: "loop", agoSeconds: 94, row: { participants: 2 }, activity: { subagents: 2 } },
+		"inst-1": {
+			steps: REFACTOR,
+			mode: "loop",
+			agoSeconds: 94,
+			row: { participants: 2, speed: { requests: 20, tokensPerSecond: 126.4, ttftMs: 1_640, hitPct: 98.4 } },
+			activity: { subagents: 2 },
+		},
 		"inst-3": {
 			steps: DOCS,
 			mode: "done",
 			agoSeconds: 48,
-			row: { inputKind: "approval" },
+			row: {
+				inputKind: "approval",
+				speed: { requests: 20, tokensPerSecond: 80.2, ttftMs: 6_120, hitPct: 98.1 },
+			},
 			activity: {
 				turnStartedAt: startedAt - 130_000,
 				tool: { name: "bash", intent: "Publishing the docs preview", startedAt: startedAt - 48_000 },
 			},
 		},
-		"inst-5": { steps: SPIKE, mode: "loop", agoSeconds: 402, row: {} },
-		"inst-8": { steps: NOTES, mode: "done", agoSeconds: 3 * 3600, row: {} },
+		"inst-5": {
+			steps: SPIKE,
+			mode: "loop",
+			agoSeconds: 402,
+			row: { speed: { requests: 14, tokensPerSecond: 150.3, ttftMs: 1_310, hitPct: 94.2 } },
+		},
+		"inst-8": {
+			steps: NOTES,
+			mode: "done",
+			agoSeconds: 3 * 3600,
+			row: { speed: { requests: 20, tokensPerSecond: 104.8, ttftMs: 1_420, hitPct: 95 } },
+		},
 		"inst-9": {
 			steps: PROFILING,
 			mode: "done",

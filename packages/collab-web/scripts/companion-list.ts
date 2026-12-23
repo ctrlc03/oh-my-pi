@@ -8,6 +8,7 @@
 
 import type * as Registry from "@oh-my-pi/pi-coding-agent/collab/registry";
 import { parseActivity } from "../src/lib/activity";
+import { parseSpeed } from "../src/lib/speed";
 import type { CompanionHost, CompanionIdleSession } from "../src/lib/companion";
 import { parseTodoProgress } from "../src/lib/session-card";
 import { sandboxedPids } from "./companion-sandbox";
@@ -138,6 +139,7 @@ export function createSessionLister(options: SessionListerOptions): SessionListe
 			.map(host => {
 				const todo = parseTodoProgress(host.todo);
 				const activity = parseActivity(host.activity);
+				const speed = parseSpeed(host.speed);
 				return {
 					instanceId: host.instanceId,
 					sessionId: host.sessionId,
@@ -159,6 +161,7 @@ export function createSessionLister(options: SessionListerOptions): SessionListe
 					...(host.agent ? { agent: host.agent } : {}),
 					...(todo ? { todo } : {}),
 					...(activity ? { activity } : {}),
+					...(speed ? { speed } : {}),
 				};
 			})
 			.sort((a, b) => b.startedAt - a.startedAt);

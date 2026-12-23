@@ -1,5 +1,6 @@
 import type { AgentTool } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, ServiceTier, Usage } from "@oh-my-pi/pi-ai";
+import type { CollabSessionSpeed } from "../collab/registry";
 import { cacheHitPct, detectCacheInvalidation } from "./transcript/cache-invalidation-marker";
 import type { CacheMiss, CacheMissReason, CacheRequestStat, SessionCacheStats } from "@oh-my-pi/pi-wire";
 import { observedPromptCacheTier } from "./cache-warmer";
@@ -18,6 +19,12 @@ const MIN_CACHE_FOOTPRINT = 2048;
 const MISS_READ_SHARE = 0.5;
 /** Output over this many ms or less is too short to give a rate. */
 const MIN_RATE_DURATION_MS = 100;
+/** Requests the recent speed is taken over. */
+const SPEED_REQUESTS = 20;
+/** A shorter reply (a bare tool call) says more about the network than about the model's speed. */
+const MIN_SPEED_OUTPUT = 100;
+/** A reply that arrived all at once after its first token was buffered, not written, in that time. */
+const MIN_SPEED_WRITING_MS = 200;
 
 /** A model's prompt cache lifetimes in seconds by retention tier. */
 export type PromptCacheSeconds = Partial<Record<"short" | "long", number>>;
@@ -147,6 +154,13 @@ function recordRate(message: AssistantMessage): number | undefined {
 	if (duration === undefined || !Number.isFinite(duration) || duration < MIN_RATE_DURATION_MS) return undefined;
 	if (!Number.isFinite(message.usage.output) || message.usage.output <= 0) return undefined;
 	return (message.usage.output * 1000) / duration;
+}
+
+function median(values: number[]): number | undefined {
+	if (values.length === 0) return undefined;
+	values.sort((a, b) => a - b);
+	const middle = values.length >> 1;
+	return values.length % 2 === 1 ? values[middle]! : (values[middle - 1]! + values[middle]!) / 2;
 }
 
 type RecordListener = (record: RequestRecord) => void;
@@ -302,6 +316,43 @@ export class RequestLedger {
 	/** The most recent misses, oldest first. */
 	misses(): readonly CacheMiss[] {
 		return this.#misses;
+	}
+
+	/**
+	 * How fast the current model has been answering, over its last {@link SPEED_REQUESTS} finished requests: a model
+	 * switched away from does not count, nor does a reply that failed or was cut short. Undefined until one finished.
+	 */
+	recentSpeed(): CollabSessionSpeed | undefined {
+		const latest = this.#records.at(-1);
+		if (!latest) return undefined;
+		const rates: number[] = [];
+		const waits: number[] = [];
+		let requests = 0;
+		let cacheRead = 0;
+		let promptTokens = 0;
+		for (let index = this.#records.length - 1; index >= 0 && requests < SPEED_REQUESTS; index--) {
+			const record = this.#records[index]!;
+			if (record.provider !== latest.provider || record.model !== latest.model) continue;
+			if (record.stopReason === "error" || record.stopReason === "aborted" || record.promptTokens <= 0) continue;
+			requests++;
+			cacheRead += record.cacheRead;
+			promptTokens += record.promptTokens;
+			if (record.ttftMs === undefined || !(record.ttftMs > 0)) continue;
+			waits.push(record.ttftMs);
+			const writingMs = (record.durationMs ?? 0) - record.ttftMs;
+			if (record.output >= MIN_SPEED_OUTPUT && writingMs >= MIN_SPEED_WRITING_MS) {
+				rates.push((record.output * 1000) / writingMs);
+			}
+		}
+		if (requests === 0) return undefined;
+		const tokensPerSecond = median(rates);
+		const ttftMs = median(waits);
+		return {
+			requests,
+			...(tokensPerSecond === undefined ? {} : { tokensPerSecond }),
+			...(ttftMs === undefined ? {} : { ttftMs }),
+			hitPct: (cacheRead / promptTokens) * 100,
+		};
 	}
 
 	/** Wire snapshot for the session state frame; undefined until a request carried a prompt. */

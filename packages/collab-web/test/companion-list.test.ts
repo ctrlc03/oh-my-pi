@@ -116,6 +116,19 @@ describe("listed activity", () => {
 		expect(host).toMatchObject({ activity, inputKind: "approval", backgroundWork: true });
 	});
 
+	it("passes on how fast the session's model answers, without the malformed parts", async () => {
+		const speed = { requests: 20, tokensPerSecond: 142.5, ttftMs: 1_300, hitPct: 94 };
+		expect((await listed({ speed })).speed).toEqual(speed);
+		expect((await listed({ speed: { ...speed, tokensPerSecond: "fast", hitPct: 0 } })).speed).toEqual({
+			requests: 20,
+			ttftMs: 1_300,
+			hitPct: 0,
+		});
+		for (const none of [undefined, null, [], {}, { requests: 0, ttftMs: 5 }, { requests: 4 }]) {
+			expect(await listed({ speed: none })).not.toHaveProperty("speed");
+		}
+	});
+
 	it("drops the malformed parts and keeps the rest", async () => {
 		const host = await listed({
 			activity: {

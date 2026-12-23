@@ -79,6 +79,7 @@ import type { PrOwnDiff, ReviewNotesQuery, ReviewNotesReply, StackPr } from "./r
 import type { CardStatus, SessionCard, TodoProgress } from "./session-card";
 import type { OrgDoc } from "./session-org";
 import { CollabSocket } from "./socket";
+import type { SessionSpeed } from "./speed";
 
 export const PAIR_PREFIX = "pair:";
 /** Separates the room link from the one-time invite in a pairing link. */
@@ -256,6 +257,8 @@ export interface CompanionHost {
 	todo?: TodoProgress;
 	/** What the session is doing now; absent when there is nothing to report or on an omp that predates it (unknown, not idle). */
 	activity?: CollabActivity;
+	/** How fast the session's model has been answering; absent until a request was timed or on an omp that predates it. */
+	speed?: SessionSpeed;
 	/** The status and note the user gave the session; absent when none was set. */
 	card?: SessionCard;
 }

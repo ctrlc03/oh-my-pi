@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import type { SessionEntry } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage, SessionEntry } from "@oh-my-pi/pi-wire";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../coding-agent/src/session/compaction/labels";
 import { SHAKE_DELTA_TYPE } from "../../coding-agent/src/session/compaction/types";
@@ -62,6 +62,47 @@ it("renders both host strings and guest text blocks as user Markdown", () => {
 	});
 	expect(countElements(html, ".tr-row--user .tr-md code")).toBe(1);
 	expect(countElements(html, ".tr-row--user .tr-md strong")).toBe(1);
+});
+
+it("says when each block was made, and nothing for one still being written", () => {
+	const reply = {
+		role: "assistant" as const,
+		content: [
+			{ type: "thinking" as const, thinking: "Hmm" },
+			{ type: "text" as const, text: "Looking." },
+			{ type: "toolCall" as const, id: "call-1", name: "bash", arguments: { command: "ls" } },
+		],
+		api: "anthropic-messages",
+		provider: "anthropic",
+		model: "claude",
+		usage: {
+			input: 1,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 2,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: "toolUse" as const,
+		timestamp: 0,
+	} as unknown as AssistantMessage;
+	const entries: SessionEntry[] = [
+		{
+			type: "message",
+			id: "p",
+			parentId: null,
+			timestamp: TIMESTAMP,
+			message: { role: "user", content: "Go", timestamp: 0 },
+		} as SessionEntry,
+		{ type: "message", id: "a", parentId: "p", timestamp: TIMESTAMP, message: reply } as SessionEntry,
+	];
+	const time = `time[datetime="${TIMESTAMP}"]`;
+	const full = render({ entries, stream: reply });
+	// The prompt, the thinking, the reply and the tool call; the streamed copy of the same message has none.
+	expect(countElements(full, time)).toBe(4);
+	expect(countElements(full, "time")).toBe(4);
+	// Chat view: the prompt, the reply and the folded run.
+	expect(countElements(render({ entries, chat: true }), time)).toBe(3);
 });
 
 const advisor = (details: unknown): SessionEntry => ({

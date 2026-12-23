@@ -63,6 +63,7 @@ import { buildChatItems, type ChatItem, type ChatToolCall } from "./chat-items";
 import { useMarkdownFleet } from "./live-chips";
 import { Markdown, type MarkdownFileAccess, MarkdownFiles, StreamingMarkdown } from "./Markdown";
 import { BlockShell, BlocksContext, type HideView, HiddenRowContext, useFlash } from "./Block";
+import { BlockTime, BlockTimeContext } from "./BlockTime";
 import { HiddenMarker } from "./HiddenMarker";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolCard } from "./ToolCard";
@@ -285,6 +286,7 @@ function AsyncResultRow({ entry }: { entry: Extract<SessionEntry, { type: "custo
 							</span>
 						</span>
 						{durationMs !== null && <span className="tr-block-time">{fmtDuration(durationMs)}</span>}
+						<BlockTime />
 					</div>
 					{open && (
 						<div className="tv-body tr-job-body">
@@ -333,6 +335,7 @@ function NotifyReportCard({ report }: { report: NotifyReport }): ReactNode {
 						notify off
 					</span>
 				)}
+				<BlockTime />
 			</div>
 			{open && (
 				<div className="tv-body tr-notify-body">
@@ -412,6 +415,7 @@ function AgentMessageRow({ entry }: { entry: Extract<SessionEntry, { type: "cust
 								{!open && firstLine && <span className="tr-sum-tail">{firstLine}</span>}
 							</span>
 						</span>
+						<BlockTime />
 					</div>
 					{open && (
 						<div className="tv-body tr-agent-msg-body">
@@ -435,7 +439,10 @@ function CustomRow({
 	return (
 		<Row kind="custom" gutter="" title={entry.timestamp} entryId={entry.id}>
 			<div className="tr-custom">
-				<span className="tr-chip">{label ?? entry.customType}</span>
+				<span className="tr-custom-head">
+					<span className="tr-chip">{label ?? entry.customType}</span>
+					<BlockTime />
+				</span>
 				<MsgContent content={entry.content} />
 			</div>
 		</Row>
@@ -458,6 +465,7 @@ function RefusalRow({ entry }: { entry: Extract<SessionEntry, { type: "custom_me
 					<span>
 						{model} refused this turn{notice.category !== null && <> · {notice.category}</>}
 					</span>
+					<BlockTime />
 				</div>
 				{notice.explanation !== null ? (
 					<Markdown text={notice.explanation} />
@@ -632,6 +640,7 @@ function AssistantBody({
 					{message.errorMessage !== undefined && message.errorMessage.length > 0 && (
 						<span className="tr-stop-msg">{message.errorMessage}</span>
 					)}
+					<BlockTime />
 				</div>
 			)}
 		</>
@@ -799,7 +808,9 @@ const EntryRow = memo(function EntryRow({
 		}
 		return (
 			<div className="tr-divider" title={title}>
-				<span>{label}</span>
+				<span>
+					{label} <BlockTime />
+				</span>
 			</div>
 		);
 	}
@@ -888,6 +899,7 @@ const EntryRow = memo(function EntryRow({
 						<div className="tr-stakes">
 							<ShieldAlert size={14} aria-hidden="true" />
 							<span>{contentMarkdown(entry.content)}</span>
+							<BlockTime />
 						</div>
 					</Row>
 				);
@@ -897,14 +909,16 @@ const EntryRow = memo(function EntryRow({
 		case "branch_summary":
 			return (
 				<div className="tr-divider" title={entry.summary}>
-					<span>Branch summary</span>
+					<span>
+						Branch summary <BlockTime />
+					</span>
 				</div>
 			);
 		case "model_change":
 			return (
 				<div className="tr-divider tr-divider--marker" title={entry.timestamp}>
 					<span>
-						Model changed to <span className="tr-marker">{entry.model}</span>
+						Model changed to <span className="tr-marker">{entry.model}</span> <BlockTime />
 					</span>
 				</div>
 			);
@@ -912,7 +926,7 @@ const EntryRow = memo(function EntryRow({
 			return (
 				<div className="tr-divider tr-divider--marker" title={entry.timestamp}>
 					<span>
-						Context cleared <span className="tr-marker">· the agent starts fresh from here</span>
+						Context cleared <span className="tr-marker">· the agent starts fresh from here</span> <BlockTime />
 					</span>
 				</div>
 			);
@@ -920,7 +934,7 @@ const EntryRow = memo(function EntryRow({
 			return (
 				<div className="tr-divider tr-divider--marker" title={entry.timestamp}>
 					<span>
-						Thinking level set to <span className="tr-marker">{entry.thinkingLevel ?? "off"}</span>
+						Thinking level set to <span className="tr-marker">{entry.thinkingLevel ?? "off"}</span> <BlockTime />
 					</span>
 				</div>
 			);
@@ -977,22 +991,27 @@ function ToolRun({
 					</span>
 				)}
 				{failed > 0 && <span className="tr-run-failed">{failed} failed</span>}
+				<BlockTime />
 			</button>
 			{open &&
 				calls.map(call => {
 					const act = active.get(call.id);
 					return (
-						<ToolCard
-							key={call.id}
-							toolCallId={call.id}
-							name={call.name}
-							intent={call.intent ?? act?.intent}
-							args={act?.args ?? call.args}
-							result={results.get(call.id)}
-							host={host}
-							running={isRunning(call)}
-							partialResult={act?.partialResult}
-						/>
+						<div key={call.id} className="tr-run-call">
+							<BlockTimeContext.Provider value={call.at}>
+								<BlockTime />
+							</BlockTimeContext.Provider>
+							<ToolCard
+								toolCallId={call.id}
+								name={call.name}
+								intent={call.intent ?? act?.intent}
+								args={act?.args ?? call.args}
+								result={results.get(call.id)}
+								host={host}
+								running={isRunning(call)}
+								partialResult={act?.partialResult}
+							/>
+						</div>
 					);
 				})}
 		</div>
@@ -1020,15 +1039,17 @@ function ChatRow({
 	switch (item.kind) {
 		case "entry":
 			return (
-				<EntryRow
-					entry={item.entry}
-					results={results}
-					active={active}
-					host={host}
-					onEdit={onEdit}
-					onChanges={onChanges}
-					answeredBy={otherModels.get(item.entry.id)}
-				/>
+				<BlockTimeContext.Provider value={item.entry.timestamp}>
+					<EntryRow
+						entry={item.entry}
+						results={results}
+						active={active}
+						host={host}
+						onEdit={onEdit}
+						onChanges={onChanges}
+						answeredBy={otherModels.get(item.entry.id)}
+					/>
+				</BlockTimeContext.Provider>
 			);
 		case "text": {
 			const answeredBy = item.entryId === null ? undefined : otherModels.get(item.entryId);
@@ -1039,9 +1060,11 @@ function ChatRow({
 					entryId={item.entryId ?? undefined}
 					blockIds={item.entryId === null ? undefined : [item.key]}
 				>
-					<BlockShell id={item.entryId === null ? null : item.key} kind="reply">
-						{item.pending ? <StreamingMarkdown text={item.text} /> : <Markdown text={item.text} />}
-					</BlockShell>
+					<BlockTimeContext.Provider value={item.at}>
+						<BlockShell id={item.entryId === null ? null : item.key} kind="reply">
+							{item.pending ? <StreamingMarkdown text={item.text} /> : <Markdown text={item.text} />}
+						</BlockShell>
+					</BlockTimeContext.Provider>
 					{answeredBy && <ModelNote model={answeredBy} />}
 				</Row>
 			);
@@ -1055,9 +1078,11 @@ function ChatRow({
 					alsoEntries={item.entryIds}
 					blockIds={item.entryId === null ? undefined : [item.key]}
 				>
-					<BlockShell id={item.entryId === null ? null : item.key} kind="run">
-						<ToolRun calls={item.calls} results={results} active={active} host={host} />
-					</BlockShell>
+					<BlockTimeContext.Provider value={item.calls[0]?.at ?? null}>
+						<BlockShell id={item.entryId === null ? null : item.key} kind="run">
+							<ToolRun calls={item.calls} results={results} active={active} host={host} />
+						</BlockShell>
+					</BlockTimeContext.Provider>
 				</Row>
 			);
 		case "stop":
@@ -1068,6 +1093,9 @@ function ChatRow({
 							{item.stopReason}
 						</span>
 						{item.errorMessage && <span className="tr-stop-msg">{item.errorMessage}</span>}
+						<BlockTimeContext.Provider value={item.at}>
+							<BlockTime />
+						</BlockTimeContext.Provider>
 					</div>
 				</Row>
 			);
@@ -1787,15 +1815,17 @@ export function Transcript(props: TranscriptProps): ReactNode {
 						: visible.map((entry, i) => (
 								<Fragment key={entry.id}>
 									{i === dividerAt && <NewDivider />}
-									<EntryRow
-										entry={entry}
-										results={results}
-										active={activeTools}
-										host={host}
-										onEdit={onEdit}
-										onChanges={onChanges}
-										answeredBy={otherModels.get(entry.id)}
-									/>
+									<BlockTimeContext.Provider value={entry.timestamp}>
+										<EntryRow
+											entry={entry}
+											results={results}
+											active={activeTools}
+											host={host}
+											onEdit={onEdit}
+											onChanges={onChanges}
+											answeredBy={otherModels.get(entry.id)}
+										/>
+									</BlockTimeContext.Provider>
 									{Object.hasOwn(turnPlan.endOf, entry.id) && turnActions(turnPlan.endOf[entry.id])}
 								</Fragment>
 							))}

@@ -18,15 +18,32 @@ export interface ChatToolCall {
 	args: unknown;
 	/** From the still-streaming message or a live tool: running until its result lands. */
 	pending: boolean;
+	/** When the entry holding the call was saved (ISO); null for one not committed yet. */
+	at: string | null;
 }
 
 export type ChatItem =
 	/** A prompt, host-injected message, or divider, rendered as in the full view. */
 	| { kind: "entry"; key: string; entry: SessionEntry }
-	| { kind: "text"; key: string; entryId: string | null; text: string; pending: boolean; lead: boolean }
+	| {
+			kind: "text";
+			key: string;
+			entryId: string | null;
+			at: string | null;
+			text: string;
+			pending: boolean;
+			lead: boolean;
+	  }
 	/** `entryId`: the entry of the run's first call; null for live tools not yet committed. `entryIds`: every entry the run's calls came from. */
 	| { kind: "tools"; key: string; entryId: string | null; entryIds: string[]; calls: ChatToolCall[]; lead: boolean }
-	| { kind: "stop"; key: string; entryId: string | null; stopReason: "error" | "aborted"; errorMessage?: string };
+	| {
+			kind: "stop";
+			key: string;
+			entryId: string | null;
+			at: string | null;
+			stopReason: "error" | "aborted";
+			errorMessage?: string;
+	  };
 
 /**
  * `lead` marks the first agent item after a prompt, which carries the "agent"
@@ -70,24 +87,27 @@ export function buildChatItems(
 		inAgentTurn = false;
 		items.push({ kind: "entry", key: entry.id, entry });
 	};
-	const text = (key: string, entryId: string | null, body: string, pending: boolean): void => {
+	const text = (key: string, entryId: string | null, at: string | null, body: string, pending: boolean): void => {
 		flush();
-		items.push({ kind: "text", key, entryId, text: body, pending, lead: !inAgentTurn });
+		items.push({ kind: "text", key, entryId, at, text: body, pending, lead: !inAgentTurn });
 		inAgentTurn = true;
 	};
-	const assistant = (message: AssistantMessage, entryId: string | null, pending: boolean): void => {
+	const assistant = (message: AssistantMessage, entryId: string | null, at: string | null, pending: boolean): void => {
 		message.content.forEach((block, i) => {
 			if (block.type === "text") {
 				if (!block.text.trim()) return;
-				text(`${entryId ?? "stream"}:${i}`, entryId, block.text, pending);
+				text(`${entryId ?? "stream"}:${i}`, entryId, at, block.text, pending);
 			} else if (block.type === "toolCall") {
 				const reply = replyWriteText(block.name, block.arguments);
 				// The block id names it in both views (see `assistantBlockIds`).
 				if (reply !== undefined) {
-					if (reply.trim()) text(block.id, entryId, reply, pending);
+					if (reply.trim()) text(block.id, entryId, at, reply, pending);
 					return;
 				}
-				addCall({ id: block.id, name: block.name, intent: block.intent, args: block.arguments, pending }, entryId);
+				addCall(
+					{ id: block.id, name: block.name, intent: block.intent, args: block.arguments, pending, at },
+					entryId,
+				);
 			}
 		});
 		const stop = message.stopReason;
@@ -97,6 +117,7 @@ export function buildChatItems(
 				kind: "stop",
 				key: `stop:${entryId ?? "stream"}`,
 				entryId,
+				at,
 				stopReason: stop,
 				errorMessage: message.errorMessage,
 			});
@@ -107,10 +128,10 @@ export function buildChatItems(
 		switch (entry.type) {
 			case "message":
 				if (entry.message.role === "user") human(entry);
-				else if (entry.message.role === "assistant") assistant(entry.message, entry.id, false);
+				else if (entry.message.role === "assistant") assistant(entry.message, entry.id, entry.timestamp, false);
 				else if (entry.message.role === "toolResult") {
 					toolResultReplies(entry.message.details).forEach((reply, n) => {
-						text(`${entry.id}:reply:${n}`, entry.id, reply, false);
+						text(`${entry.id}:reply:${n}`, entry.id, entry.timestamp, reply, false);
 					});
 				}
 				break;
@@ -130,14 +151,17 @@ export function buildChatItems(
 				break;
 		}
 	}
-	if (stream !== null) assistant(stream, null, !streamDone);
+	if (stream !== null) assistant(stream, null, null, !streamDone);
 	for (const tool of tailTools) {
 		const reply = replyWriteText(tool.toolName, tool.args);
 		if (reply !== undefined) {
-			if (reply.trim()) text(tool.toolCallId, null, reply, true);
+			if (reply.trim()) text(tool.toolCallId, null, null, reply, true);
 			continue;
 		}
-		addCall({ id: tool.toolCallId, name: tool.toolName, intent: tool.intent, args: tool.args, pending: true }, null);
+		addCall(
+			{ id: tool.toolCallId, name: tool.toolName, intent: tool.intent, args: tool.args, pending: true, at: null },
+			null,
+		);
 	}
 	flush();
 	return items;

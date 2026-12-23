@@ -20,6 +20,7 @@ import { fmtDuration } from "../../lib/format";
 import type { HiddenSlot } from "../../lib/hidden-messages";
 import { normalizeWs } from "../../tool-render/util";
 import type { ToolHeadState } from "../../tool-render";
+import { BlockTime } from "./BlockTime";
 import { HiddenMarker } from "./HiddenMarker";
 
 /** How long a button reads as done before it goes back. */
@@ -277,10 +278,12 @@ export function BlockShell({
 					{label !== undefined && (
 						<div className="tr-block-head tr-block-head--label" data-block-select title={title}>
 							<span className="tr-block-author">{label}</span>
+							<BlockTime />
 							{known && <BlockActions id={id} extra={extra} />}
 						</div>
 					)}
 					{children}
+					{kind === "reply" && label === undefined && <BlockTime className="tr-time--foot" />}
 				</div>
 				{known && label === undefined && kind !== "tool" && <BlockActions id={id} floating />}
 				{known && ctx.canSend && (
@@ -336,6 +339,7 @@ export function ToolBlockHead({ id, state, meta }: { id: string; state: ToolHead
 			</span>
 			{failed && meta.exitCode !== null && <span className="tr-block-exit">exit {meta.exitCode}</span>}
 			{meta.durationMs !== null && <span className="tr-block-time">{fmtDuration(meta.durationMs)}</span>}
+			<BlockTime />
 			<BlockActions id={id} />
 		</div>
 	);

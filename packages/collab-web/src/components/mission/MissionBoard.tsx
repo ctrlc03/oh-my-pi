@@ -26,17 +26,22 @@ import { ansiClass, parseAnsi } from "../../lib/ansi";
 import type { CompanionClient, PaneCapture } from "../../lib/companion";
 import type { ComputerHandle } from "../../lib/computers";
 import { shortenPath } from "../../lib/format";
+import { type SessionSpeed, speedParts } from "../../lib/speed";
+import { readJson, writeJson } from "../../lib/storage";
 import {
 	type ActivityLine,
 	activityLine,
 	agoLabel,
+	bySpeed,
 	collectMission,
 	elapsedLabel,
 	LOUD_STATES,
 	QUIET_STATES,
+	type MissionOrder,
 	type MissionSession,
 	type MissionState,
 	missionCounts,
+	parseMissionOrder,
 	peekPosition,
 	STATE_LABEL,
 	summaryParts,
@@ -55,6 +60,11 @@ import { hostTitle } from "../shell/CompanionCard";
 import { PaneSheet } from "../shell/PaneSheet";
 import "./mission.css";
 
+const ORDER_KEY = "omp.collab.mission-order";
+const ORDERS: readonly { id: MissionOrder; label: string }[] = [
+	{ id: "state", label: "By state" },
+	{ id: "speed", label: "Fastest" },
+];
 /** How often the peek's terminal is captured, only while the peek is open and the page is visible. */
 const PEEK_POLL_MS = 1_500;
 /** Lines of the terminal the peek shows. */
@@ -120,6 +130,20 @@ function TodoBar({ todo, state }: { todo: TodoProgress; state: MissionState }): 
 			<span className="ms-todo-count">
 				{todo.done}/{todo.total}
 			</span>
+		</div>
+	);
+}
+
+/** How fast the session's model has been answering, on one line that keeps its place while nothing was timed yet. */
+function SpeedLine({ speed }: { speed: SessionSpeed | undefined }): ReactNode {
+	return (
+		<div className="ms-speed">
+			{speed !== undefined &&
+				speedParts(speed).map(part => (
+					<span key={part.unit}>
+						<b>{part.value}</b> {part.unit}
+					</span>
+				))}
 		</div>
 	);
 }
@@ -236,6 +260,7 @@ function Tile({ session, several, opening, peeking, controls, onOpen }: TileProp
 					{line.since !== undefined && <Elapsed since={line.since} />}
 				</div>
 				{host.todo ? <TodoBar todo={host.todo} state={state} /> : <div className="ms-todo ms-todo-none" />}
+				<SpeedLine speed={host.speed} />
 				<div className="ms-row ms-foot">
 					{host.model !== null && (
 						<span className="ms-chip ms-chip-model">
@@ -510,6 +535,26 @@ function Peek({
 							: `${host.agent.name} has no terminal to watch.`}
 					</div>
 				)}
+				{host.speed !== undefined && (
+					<>
+						<h3 className="ms-peek-h">
+							{host.speed.requests === 1
+								? "Speed of the last request"
+								: `Speed over the last ${host.speed.requests} requests`}
+						</h3>
+						<dl className="ms-peek-speed">
+							{speedParts(host.speed).map(part => (
+								<div key={part.unit}>
+									<dt>{part.label}</dt>
+									<dd>
+										{part.value}
+										{part.unit === "tok/s" && ` ${part.unit}`}
+									</dd>
+								</div>
+							))}
+						</dl>
+					</>
+				)}
 				<h3 className="ms-peek-h">Recent steps</h3>
 				<Steps session={session} />
 				{host.todo && (
@@ -644,6 +689,9 @@ export function MissionBoard({ computers, embedded = false, onOpenHost, onOpened
 	const [unfolded, setUnfolded] = useState(false);
 	useOverrides();
 	const [filter, setFilter] = useState<MissionState | null>(null);
+	const [picked, setPicked] = useState<MissionOrder>(() => parseMissionOrder(readJson(ORDER_KEY)));
+	// The start screen has no switch, so it keeps the order that puts what needs the reader first.
+	const order = embedded ? "state" : picked;
 	const [opening, setOpening] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [terminal, setTerminal] = useState<{ computerId: string; instanceId: string } | null>(null);
@@ -756,6 +804,24 @@ export function MissionBoard({ computers, embedded = false, onOpenHost, onOpened
 					))}
 					{sessions.length === 0 && <span className="ms-counts-none">No sessions</span>}
 				</div>
+				{!embedded && sessions.length > 1 && (
+					<div className="sh-segmented ms-order" role="group" aria-label="Order of the sessions">
+						{ORDERS.map(({ id, label }) => (
+							<button
+								key={id}
+								type="button"
+								className={order === id ? "sh-segment sh-segment-on" : "sh-segment"}
+								aria-pressed={order === id}
+								onClick={() => {
+									setPicked(id);
+									writeJson(ORDER_KEY, id === "state" ? null : id);
+								}}
+							>
+								{label}
+							</button>
+						))}
+					</div>
+				)}
 				{embedded && (
 					<button
 						type="button"
@@ -783,6 +849,11 @@ export function MissionBoard({ computers, embedded = false, onOpenHost, onOpened
 							? "Nothing is running. Start a session and it shows up here."
 							: "No computer is connected."}
 					</div>
+				) : order === "speed" ? (
+					<Tiles
+						{...grid}
+						sessions={bySpeed(active === null ? sessions : sessions.filter(session => session.state === active))}
+					/>
 				) : (
 					<>
 						{active === null &&

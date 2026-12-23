@@ -615,6 +615,61 @@
 	color: var(--fg-muted);
 }
 
+/* ---- speed ---- */
+.ms-speed {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	height: 24px;
+	margin-bottom: 4px;
+	overflow: hidden;
+	font-size: 11.5px;
+	white-space: nowrap;
+	color: var(--fg-faint);
+}
+
+.ms-speed b {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--fg-muted);
+}
+
+.ms-speed span:first-child b {
+	color: var(--fg);
+}
+
+.ms-peek-speed {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+	margin: 0;
+}
+
+.ms-peek-speed > div {
+	display: flex;
+	flex-direction: column-reverse;
+	gap: 2px;
+}
+
+.ms-peek-speed dt {
+	font-size: 11.5px;
+	color: var(--fg-faint);
+}
+
+.ms-peek-speed dd {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.ms-order {
+	position: relative;
+	z-index: 1;
+	flex: none;
+	margin-left: auto;
+}
+
 /* ---- chips ---- */
 .ms-foot {
 	gap: 6px;

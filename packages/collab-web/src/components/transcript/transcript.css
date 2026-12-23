@@ -1343,6 +1343,38 @@
 	color: var(--fg-faint);
 }
 
+/* When a block was made. Not selectable, so copying a stretch of the transcript leaves the times out. */
+.tr-time {
+	flex: none;
+	font: 400 11px / 1.4 var(--font-ui);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	color: var(--fg-faint);
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.tr-time--foot {
+	align-self: flex-start;
+}
+
+.tr-custom-head {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+/* A call of an unfolded run: its time stands over its card. */
+.tr-run-call {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2px;
+}
+
+.tr-run-call > .tr-time {
+	padding-left: 6px;
+}
+
 /* ---- block actions: quiet until the block is hovered, focused or selected ---- */
 
 .tr-block-actions {
@@ -1734,6 +1766,12 @@
 	.tr-block-main {
 		padding-right: 10px;
 		padding-left: 4px;
+	}
+	/* Hidden until hover, the actions would still hold the width the call's own text needs. */
+	.tr-block-head--tool .tr-block-actions {
+		position: absolute;
+		right: 0;
+		background: var(--bg-raised);
 	}
 	.tr-root {
 		--tr-pad-top: 16px;

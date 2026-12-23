@@ -166,6 +166,18 @@ export interface CollabActivity {
 	recent?: { name: string; intent?: string; ok: boolean; at: number }[];
 }
 
+/** How fast a session's model has been answering: medians over its last few requests to the current model. */
+export interface CollabSessionSpeed {
+	/** Requests the numbers come from. */
+	requests: number;
+	/** Output tokens per second once the reply had begun; absent while no long enough reply was timed. */
+	tokensPerSecond?: number;
+	/** Milliseconds until the reply began; absent when the provider reports none. */
+	ttftMs?: number;
+	/** Share of those requests' prompt tokens read from the provider's cache, 0..100. */
+	hitPct?: number;
+}
+
 /** `value` as one line of at most `max` characters: control characters and whitespace runs become single spaces. */
 export function activityLine(value: string, max: number): string {
 	const line = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
@@ -261,6 +273,8 @@ export interface CollabHostSnapshot {
 	todo?: CollabTodoSummary;
 	/** What the session is doing now; absent when there is nothing to report or on an omp that predates the field (unknown, not idle). */
 	activity?: CollabActivity;
+	/** How fast the model has been answering; absent until a request was timed or on a host that predates it. */
+	speed?: CollabSessionSpeed;
 	/** `true` for a private session (model requests limited to `private.providers`); absent otherwise and on an omp that predates the field. */
 	private?: boolean;
 	/** Highest access the registry will hand out for this host. */
@@ -438,6 +452,20 @@ const Activity = type({
 	"recent?": ActivityStep.array().atMostLength(MAX_ACTIVITY_RECENT),
 });
 
+const Speed = type({
+	"+": "delete",
+	requests: "number.integer > 0",
+	"tokensPerSecond?": "number > 0",
+	"ttftMs?": "number > 0",
+	"hitPct?": "0 <= number <= 100",
+});
+
+/** `{ speed }` for a well-formed one, nothing for an absent or malformed one. */
+function parseSpeed(raw: unknown): { speed?: CollabSessionSpeed } {
+	const speed = Speed(raw);
+	return speed instanceof type.errors ? {} : { speed };
+}
+
 /** `{ activity }` for a well-formed one, nothing for an absent or malformed one: a list without it still lists. */
 function parseActivity(raw: unknown): { activity?: CollabActivity } {
 	const activity = Activity(raw);
@@ -506,6 +534,8 @@ const SnapshotShape = type({
 	"todo?": "unknown",
 	// What a host reports it is doing; a malformed value reads as absent.
 	"activity?": "unknown",
+	// How fast its model has been answering; a malformed value reads as absent.
+	"speed?": "unknown",
 	// Added after `busy` for the same reason; a host without it reports unknown work in progress.
 	"background?": "boolean | null",
 	// The vendor agent of a foreign host; a malformed value reads as absent (an omp host).
@@ -521,7 +551,7 @@ export type CollabInputKind = "approval" | "ask" | "dialog";
 function parseSnapshot(raw: unknown): CollabHostSnapshot | null {
 	const parsed = SnapshotShape(raw);
 	if (parsed instanceof type.errors) return null;
-	const { agent: rawAgent, todo: rawTodo, activity: rawActivity, inputKind, ...snapshot } = parsed;
+	const { agent: rawAgent, todo: rawTodo, activity: rawActivity, speed: rawSpeed, inputKind, ...snapshot } = parsed;
 	const agent = Agent(rawAgent);
 	const host: CollabHostSnapshot = {
 		...snapshot,
@@ -530,6 +560,7 @@ function parseSnapshot(raw: unknown): CollabHostSnapshot | null {
 		...(agent instanceof type.errors ? {} : { agent }),
 		...parseTodo(rawTodo),
 		...parseActivity(rawActivity),
+		...parseSpeed(rawSpeed),
 	};
 	if (inputKind === "approval" || inputKind === "ask" || inputKind === "dialog" || inputKind === null) {
 		host.inputKind = inputKind;

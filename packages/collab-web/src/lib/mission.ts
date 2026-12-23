@@ -99,6 +99,22 @@ export function collectMission(computers: readonly MissionComputer[]): { session
 	return { sessions, away };
 }
 
+/** How the grid is laid out: grouped by state, or every session in one run with the fastest model first. */
+export type MissionOrder = "state" | "speed";
+
+export function parseMissionOrder(raw: unknown): MissionOrder {
+	return raw === "speed" ? "speed" : "state";
+}
+
+/**
+ * Fastest writing first; sessions without a measured speed come last, in the order they stood in. Compared as shown,
+ * in whole tokens per second, so a hair's difference between two polls does not swap two tiles.
+ */
+export function bySpeed(sessions: readonly MissionSession[]): MissionSession[] {
+	const rate = (session: MissionSession): number => Math.round(session.host.speed?.tokensPerSecond ?? 0);
+	return sessions.toSorted((a, b) => rate(b) - rate(a));
+}
+
 export type MissionCounts = Record<MissionState, number>;
 
 export function missionCounts(sessions: readonly Pick<MissionSession, "state">[]): MissionCounts {

@@ -64,6 +64,52 @@ function missAfter(
 	return record.miss?.reasons;
 }
 
+describe("RequestLedger recent speed", () => {
+	const reply = (output: number, ttft: number, writing: number, overrides: Partial<AssistantMessage> = {}) =>
+		message(1, { input: 100, cacheRead: 900, output }, { ttft, duration: ttft + writing, ...overrides });
+	const speedOf = (...messages: AssistantMessage[]) => {
+		const ledger = new RequestLedger();
+		for (const each of messages) ledger.record(each);
+		return ledger.recentSpeed();
+	};
+
+	it("times the writing apart from the wait, as medians", () => {
+		expect(speedOf(reply(200, 1_000, 2_000), reply(600, 3_000, 2_000), reply(400, 2_000, 2_000))).toEqual({
+			requests: 3,
+			tokensPerSecond: 200,
+			ttftMs: 2_000,
+			hitPct: 90,
+		});
+	});
+
+	it("takes no writing speed from a short, buffered or untimed reply", () => {
+		expect(speedOf(reply(20, 1_000, 2_000), reply(500, 1_000, 5))).toEqual({
+			requests: 2,
+			ttftMs: 1_000,
+			hitPct: 90,
+		});
+		expect(speedOf(message(1, { input: 100, output: 500 }))).toEqual({ requests: 1, hitPct: 0 });
+	});
+
+	it("counts only the current model's finished replies, and the last twenty of them", () => {
+		expect(
+			speedOf(
+				reply(1_000, 1_000, 1_000, { model: "claude-b" }),
+				reply(200, 1_000, 2_000),
+				reply(1_000, 9_000, 1_000, { stopReason: "aborted" }),
+			),
+		).toMatchObject({ requests: 1, tokensPerSecond: 100, ttftMs: 1_000 });
+		const old = Array.from({ length: 30 }, () => reply(1_000, 5_000, 1_000));
+		const recent = Array.from({ length: 20 }, () => reply(200, 1_000, 2_000));
+		expect(speedOf(...old, ...recent)).toMatchObject({ requests: 20, tokensPerSecond: 100, ttftMs: 1_000 });
+	});
+
+	it("reports nothing before a reply finished", () => {
+		expect(speedOf()).toBeUndefined();
+		expect(speedOf(reply(200, 1_000, 2_000, { stopReason: "error" }))).toBeUndefined();
+	});
+});
+
 describe("RequestLedger miss attribution", () => {
 	it("attributes a model change", () => {
 		expect(missAfter({ model: "claude-b" })).toEqual(["model"]);

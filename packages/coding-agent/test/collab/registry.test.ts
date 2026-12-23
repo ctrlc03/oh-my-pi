@@ -386,6 +386,17 @@ describe("collab registry", () => {
 		expect(byId.get("overfull-host")?.activity?.recent?.map(step => step.at)).toEqual([1, 2, 3, 4, 5]);
 	});
 
+	it("lists a host's speed, and drops a malformed one without dropping the row", async () => {
+		const dir = await tempDir();
+		const speed = { requests: 20, tokensPerSecond: 142.5, ttftMs: 1_300, hitPct: 0 };
+		await publish(dir, makeFixture({ sessionId: "fast-host", speed }));
+		await publish(dir, makeFixture({ sessionId: "broken-host", speed: { requests: 3, hitPct: 140 } }));
+		const byId = new Map((await listCollabHosts({ dir })).map(host => [host.sessionId, host]));
+		expect(byId.get("fast-host")?.speed).toEqual(speed);
+		expect(byId.get("broken-host")).toMatchObject({ sessionId: "broken-host" });
+		expect(byId.get("broken-host")).not.toHaveProperty("speed");
+	});
+
 	it("keeps a legacy host's unclassified input distinct from no input", async () => {
 		const dir = await tempDir();
 		await publish(dir, makeFixture({ inputRequired: true }));

@@ -31,6 +31,8 @@ export interface CollabHostSnapshot {
 	todo?: unknown;
 	/** What the session is doing now; absent from an omp that predates it. Read through `parseActivity`, which checks its shape. */
 	activity?: unknown;
+	/** How fast the model has been answering; absent from an omp that predates it. Read through `parseSpeed`, which checks its shape. */
+	speed?: unknown;
 	/** `true` for a private session (model requests limited to `private.providers`); absent otherwise and on an omp that predates it. */
 	private?: boolean;
 	access: "view" | "control";

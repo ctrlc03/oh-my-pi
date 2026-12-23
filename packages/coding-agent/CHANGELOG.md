@@ -11,6 +11,8 @@
 
 ### Added
 
+- A collab host row in `omp collab list --json` carries `speed` once a request finished: medians over the session's last 20 requests to its current model of the writing speed (`tokensPerSecond`, after the first token, over replies of 100 tokens or more) and of the wait for the first token (`ttftMs`), the share of the prompt read from cache (`hitPct`) and how many requests they cover (`requests`).
+- `activity.turnStartedAt` is reported for the first turn of a session started with a prompt.
 - A collab host row in `omp collab list --json` carries `activity` while it has something to report: when the running turn began (`turnStartedAt`), the tool running now with the intent the model gave it (`tool`), the first line of the reply being streamed (`text`, while no tool runs), the running subagents (`subagents`) and the last five finished tool steps (`recent`, oldest first, each with `ok`). Every string is one bounded line; a listing from an omp without it has no `activity`, which is unknown rather than idle.
 
 ### Changed

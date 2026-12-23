@@ -865,8 +865,9 @@ export class CollabHost {
 		// Frames are mirrored only while #broadcastAllowed() holds (at least one
 		// peer); a joining guest's welcome snapshot covers everything before that.
 		// The local registry work below is independent of this.
-		// A new room starts from what this session is doing now: an earlier room's tracker may have missed an `agent_end`.
-		this.#activity = new CollabActivityTracker();
+		// A new room starts from what this session is doing now: an earlier room's tracker may have missed an `agent_end`,
+		// and a session started with a prompt is on its first turn before the relay is open.
+		this.#activity = new CollabActivityTracker(Date.now, this.#ctx.session.runStartedAt);
 		this.#unsubscribe = this.#ctx.session.subscribe(event => {
 			this.#activity.observe(event);
 			// Guests speak the per-loop `agent_end` wire shape (see loop-end-wire.ts).
@@ -1089,6 +1090,7 @@ export class CollabHost {
 		const model = this.#ctx.session.model;
 		const todo = sessionTodoSummary(this.#ctx.session);
 		const activity = this.#activity.snapshot(this.#runningSubagents());
+		const speed = this.#ctx.session.requestLedger?.recentSpeed();
 		return {
 			instanceId: this.#instanceId,
 			generation: this.#generation,
@@ -1109,6 +1111,7 @@ export class CollabHost {
 			busy: this.#ctx.session.isStreaming,
 			...(todo ? { todo } : {}),
 			...(activity ? { activity } : {}),
+			...(speed ? { speed } : {}),
 			...(isPrivateModeActive() ? { private: true } : {}),
 			// Read at query time like `busy`: the companion hibernates a session only while nothing besides it runs.
 			background: this.#ctx.session.hasBackgroundWork,

@@ -412,7 +412,10 @@ export class LiveSessionController {
 							liveHostDeviceChoice(this.#session.settings),
 						))
 					: undefined;
-			await this.#connectMedia(route, buildLiveInitialItems(this.#priorHistory));
+			const connecting = this.#connectMedia(route, buildLiveInitialItems(this.#priorHistory));
+			// Sends queued while the media connects wait for it, as they do during a switch.
+			this.#sendChain = connecting.catch(() => {});
+			await connecting;
 			this.#voiceInUse = this.#transport?.voice ?? "default";
 			logger.info("Live call started", {
 				voice: this.#voiceInUse,
@@ -646,6 +649,8 @@ export class LiveSessionController {
 		const mediaIndex = this.#mediaIndex;
 		this.#remoteCall = undefined;
 		this.#transport = undefined;
+		// The next call's server has seen no state yet.
+		this.#lastSentLiveState = "";
 		if (transport) {
 			try {
 				await transport.close(graceful);
@@ -744,7 +749,8 @@ export class LiveSessionController {
 		this.#unlistenIdleStop = undefined;
 		this.#unsubscribeSession?.();
 		this.#unsubscribeSession = undefined;
-		await this.#sendChain;
+		// Until the call is up its own connect holds the chain, and only closing the media ends that.
+		if (this.#callRecorded) await this.#sendChain;
 		const sendClose = !this.#transportAbort.signal.aborted && this.#providerAllowed();
 		let cleanupError = await this.#closeMedia(sendClose);
 		this.#transportAbort.abort();
@@ -922,9 +928,9 @@ export class LiveSessionController {
 		return parts.join("\n");
 	}
 
-	/** Sends the replaceable live-state snapshot when connected to a custom endpoint and state changed. */
+	/** Sends the replaceable live-state snapshot to a custom endpoint when the state changed. */
 	#pushLiveState(): void {
-		if (!this.#endpoint || !this.#transport || this.#stopped) return;
+		if (!this.#endpoint || this.#stopped) return;
 		const state = this.#formatLiveState();
 		if (state === this.#lastSentLiveState) return;
 		this.#lastSentLiveState = state;
@@ -1277,9 +1283,9 @@ export class LiveSessionController {
 		this.#emitTranscript({ role, turn, text: normalized, final });
 	}
 
-	/** Sends `message` on the current call; during a switch it waits for the new one. */
+	/** Sends `message` on the current call; while its media connects, at the start or for a switch, it waits. */
 	#queueSend(message: LiveClientMessage): void {
-		if (this.#stopped || (!this.#transport && !this.#reconnecting)) return;
+		if (this.#stopped) return;
 		this.#sendChain = this.#sendChain
 			.then(async () => {
 				const transport = this.#transport;

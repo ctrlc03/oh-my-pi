@@ -115,7 +115,8 @@ function preview(command: string): string {
 
 /** `output` cut to {@link MAX_SHELL_OUTPUT_CHARS}, marked when cut here or already `truncated` by the executor. */
 function capOutput(output: string, truncated: boolean): string {
-	if (output.length > MAX_SHELL_OUTPUT_CHARS) return `${output.slice(0, MAX_SHELL_OUTPUT_CHARS)}\n… (output truncated)`;
+	if (output.length > MAX_SHELL_OUTPUT_CHARS)
+		return `${output.slice(0, MAX_SHELL_OUTPUT_CHARS)}\n… (output truncated)`;
 	return truncated ? `${output}\n… (output truncated)` : output;
 }
 

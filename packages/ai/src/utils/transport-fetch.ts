@@ -86,7 +86,13 @@ export function transportFetch(
 	// The tunnel sits below the debug recorder: PI_REQ_DEBUG still sees whole requests and responses.
 	const tunnelUrl = deltaTunnel ? deltaTunnelUrl(model) : undefined;
 	const base =
-		deltaTunnel && tunnelUrl ? lazyTunnelFetch(direct, { url: tunnelUrl, sessionId: deltaTunnel.sessionId }) : direct;
+		deltaTunnel && tunnelUrl
+			? lazyTunnelFetch(direct, {
+					url: tunnelUrl,
+					sessionId: deltaTunnel.sessionId,
+					lane: model.transport === "pi-native" ? model.provider : undefined,
+				})
+			: direct;
 
 	const fetch: TransportFetch = async (input, init) => {
 		// Last line of defence: every inference HTTP attempt, including retries and warm-ups, passes here.

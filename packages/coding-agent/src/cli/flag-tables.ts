@@ -66,6 +66,8 @@ const STRING_FIELDS = {
 	/** Name the session as `/rename` does: a title the automatic one never replaces. */
 	"--session-name": "sessionName",
 	"--export": "export",
+	/** Hidden: JSON argv array of the launcher wrapping omp, placed before omp in the OSC 7577 resume report. */
+	"--resume-prefix": "resumePrefix",
 	"--output-schema": "outputSchema",
 } as const;
 

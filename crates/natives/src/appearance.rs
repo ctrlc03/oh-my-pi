@@ -211,10 +211,13 @@ mod platform {
 
 	/// Shared context for the notification callback and the poll timer.
 	struct CallbackCtx {
-		tsfn: ThreadsafeFunction<MacOSAppearance>,
+		tsfn:    ThreadsafeFunction<MacOSAppearance>,
 		/// Last reported appearance — used for dedup so we never fire twice
 		/// for the same value (notification + timer can race).
-		last: Mutex<Option<MacOSAppearance>>,
+		last:    Mutex<Option<MacOSAppearance>>,
+		/// Tells `ObserverInner::start` that the run loop runs, from its first
+		/// timer fire.
+		running: flume::Sender<()>,
 	}
 
 	impl CallbackCtx {
@@ -269,6 +272,8 @@ mod platform {
 		// `ObserverInner::start` and points at the same leaked `CallbackCtx` as
 		// the notification observer.
 		let ctx = unsafe { &*(info as *const CallbackCtx) };
+		// Only the first fire has a receiver.
+		let _ = ctx.running.try_send(());
 		ctx.report_if_changed();
 	}
 
@@ -286,7 +291,7 @@ mod platform {
 			let run_loop: Arc<Mutex<Option<SendableRunLoop>>> = Arc::new(Mutex::new(None));
 			let rl_clone = run_loop.clone();
 
-			// Signal that the background thread has stored its `CFRunLoopRef`.
+			// Signals that the background thread's run loop runs.
 			let (tx, rx) = flume::bounded::<()>(1);
 
 			let handle = thread::spawn(move || {
@@ -299,9 +304,8 @@ mod platform {
 				unsafe {
 					let rl = CFRunLoopGetCurrent();
 					*rl_clone.lock() = Some(SendableRunLoop(rl));
-					let _ = tx.send(());
 
-					let ctx = Box::new(CallbackCtx { tsfn, last: Mutex::new(None) });
+					let ctx = Box::new(CallbackCtx { tsfn, last: Mutex::new(None), running: tx });
 					let ctx_ptr = Box::into_raw(ctx);
 
 					// -- Register for distributed notification ---------------
@@ -323,12 +327,14 @@ mod platform {
 
 					// -- Polling timer (keep-alive + fallback) ---------------
 					//
-					// Two purposes:
+					// Three purposes:
 					// 1. Keeps `CFRunLoopRun` alive — without any source/timer
 					//    attached, `CFRunLoopRun` returns immediately.
 					// 2. Polls `CFPreferencesCopyAppValue` every 2 s so we catch
 					//    theme changes even if the Mach-port notification does not
 					//    fire on this thread.
+					// 3. Its first fire, at once, reports the initial appearance and
+					//    that the loop runs.
 					let timer_ctx = TimerContext {
 						version:          0,
 						info:             ctx_ptr.cast::<c_void>(),
@@ -338,7 +344,7 @@ mod platform {
 					};
 					let timer = CFRunLoopTimerCreate(
 						ptr::null(),
-						CFAbsoluteTimeGetCurrent() + POLL_INTERVAL_SECS,
+						CFAbsoluteTimeGetCurrent(),
 						POLL_INTERVAL_SECS,
 						0,
 						0,
@@ -346,9 +352,6 @@ mod platform {
 						&raw const timer_ctx,
 					);
 					CFRunLoopAddTimer(rl, timer, kCFRunLoopDefaultMode);
-
-					// Report initial appearance immediately.
-					(*ctx_ptr).report_if_changed();
 
 					// Block until `CFRunLoopStop()` is called from `stop()`.
 					CFRunLoopRun();
@@ -361,11 +364,11 @@ mod platform {
 				}
 			});
 
-			// Wait until the background thread stores its run loop pointer before
-			// returning, so `stop()` can always reach a live run loop when the
-			// observer exists.
+			// Wait until the run loop runs before returning: `CFRunLoopStop` on a
+			// loop that does not run yet is lost, and `stop()` would join a thread
+			// that never ends.
 			rx.recv()
-				.expect("observer startup channel stays alive until run loop is stored");
+				.expect("observer startup channel stays alive until the run loop runs");
 
 			Self { run_loop, thread: Some(handle) }
 		}

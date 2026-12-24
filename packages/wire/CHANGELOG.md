@@ -10,6 +10,12 @@
 ### Changed
 
 - `SessionSpend` (`state.spend`) reports the host's `session.maxCost` cost gate: `costUsd`, `maxCostUsd?` and `capped`. `tokens` and `maxTokens` are removed (the host's token cap no longer exists); hosts that predate the change still send them and guests ignore them, and `maxCostUsd` is optional because such hosts could cap tokens only.
+## [19.8.13] - 2026-12-24
+
+### Added
+
+- Added the `strike` span token to apply strikethrough without changing the text color. Use `del` to apply both strikethrough and the deletion color.
+
 ## [19.8.7] - 2026-12-21
 
 ### Added

@@ -49,8 +49,8 @@ export async function ompVersion(ompBin: string): Promise<string | null> {
 }
 
 /** Restart through the service manager after this reply is out; refused for a companion started by hand. */
-export function restartCompanion(): string {
-	if (managedBy() === null) throw new Error(startedByHandHint());
+export function restartCompanion(env: Record<string, string | undefined> = process.env): string {
+	if (managedBy(env) === null) throw new Error(startedByHandHint());
 	setTimeout(() => {
 		restartService().catch(err => {
 			console.error(`companion: restart failed: ${err instanceof Error ? err.message : String(err)}`);

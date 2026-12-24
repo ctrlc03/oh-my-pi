@@ -28,6 +28,7 @@ import {
 	sharedJudgmentCache,
 } from "../../judgment";
 import findDescription from "../../prompts/tools/find.md" with { type: "text" };
+import { cfgSpotlightExperimentFind } from "../../spotlight/settings";
 import { SPOTLIGHT_ENTRY } from "../../spotlight/types";
 import type { ToolSession } from "..";
 import { resolveToolTier } from "../approval";
@@ -185,7 +186,10 @@ export class FindTool implements AgentTool<typeof findSchema, FindToolDetails> {
 				extraKeywords: params.grep_keywords,
 				judge,
 				verifyJudge,
-				spotlight: experiment ? { client: experiment.client, thinking: experiment.thinking } : undefined,
+				spotlight:
+					experiment && cfgSpotlightExperimentFind.get(this.session.settings)
+						? { client: experiment.client, thinking: experiment.thinking }
+						: undefined,
 				slots: ((this.session as SessionWithJudgeSlots)[kJudgeSlots] ??= new Semaphore(PARALLEL)),
 				includeHidden: false,
 				visible: pathFilter && (filePath => filePath.includes("://") || !pathFilter.hides(filePath)),

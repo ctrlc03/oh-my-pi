@@ -56,6 +56,7 @@ describe("maintenance", () => {
 	});
 
 	it("refuses to restart a companion launchd does not run", () => {
-		expect(() => restartCompanion()).toThrow("started by hand");
+		// Never the inherited environment: under a session the companion started, this would restart the real one.
+		expect(() => restartCompanion({})).toThrow("started by hand");
 	});
 });

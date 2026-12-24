@@ -11,6 +11,7 @@ import {
 	buildCompactArgumentCompletions,
 	buildCompactInlineHint,
 	buildDirectoryArgumentCompletions,
+	buildDoseArgumentCompletions,
 	buildEffortArgumentCompletions,
 	buildProfileArgumentCompletions,
 	buildEffortInlineHint,
@@ -131,9 +132,11 @@ function materializeTuiBuiltinSlashCommand(
 					? buildLocalFileArgumentCompletions(runtime)
 					: runtime && cmd.name === "profile"
 						? buildProfileArgumentCompletions(runtime)
-						: runtime && cmd.modelArgument
-							? buildModelRoleCompletions(runtime)
-							: undefined;
+						: runtime && cmd.name === "dose"
+							? buildDoseArgumentCompletions(runtime)
+							: runtime && cmd.modelArgument
+								? buildModelRoleCompletions(runtime)
+								: undefined;
 		if (complete) materialized.getArgumentCompletions = complete;
 		if (inlineHint) materialized.getInlineHint = buildStaticInlineHint(inlineHint);
 	}

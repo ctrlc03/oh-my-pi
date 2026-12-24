@@ -533,6 +533,8 @@ export type CollabUiRequestDraft =
 	| {
 			kind: "select";
 			title: string;
+			/** What the question is about, as plain text with line breaks. Shown over the title; absent when it has none. */
+			context?: string;
 			options: CollabUiSelectItem[];
 			initialIndex?: number;
 			selectionMarker?: "radio" | "checkbox";
@@ -549,6 +551,8 @@ export type CollabUiRequestDraft =
 	| {
 			kind: "editor";
 			title: string;
+			/** As on a `select`. */
+			context?: string;
 			prefill?: string;
 	  };
 

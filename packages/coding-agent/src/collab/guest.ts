@@ -1171,10 +1171,11 @@ export class CollabGuestLink {
 		if (this.#readOnly || this.#pendingUiRequests.has(request.reqId)) return;
 		const abort = new AbortController();
 		this.#pendingUiRequests.set(request.reqId, abort);
+		const title = request.context ? `${request.context}\n\n${request.title}` : request.title;
 		const dialog =
 			request.kind === "select"
 				? this.#ctx.showHookSelector(
-						request.title,
+						title,
 						request.options,
 						{
 							signal: abort.signal,
@@ -1186,7 +1187,7 @@ export class CollabGuestLink {
 						},
 						{ kind: request.approval ? "permission" : "question" },
 					)
-				: this.#ctx.showHookEditor(request.title, request.prefill, { signal: abort.signal });
+				: this.#ctx.showHookEditor(title, request.prefill, { signal: abort.signal });
 		dialog
 			.then(value => {
 				// Identity check: only the presentation that still owns the reqId

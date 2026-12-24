@@ -133,10 +133,10 @@ export function speakableText(markdown: string): string {
 	return capSpeech(paragraphs.join("\n"));
 }
 
-/** `text` cut to {@link SPEECH_LIMIT} at the last sentence (else word) boundary, with the pointer to the screen. */
-export function capSpeech(text: string): string {
-	if (text.length <= SPEECH_LIMIT) return text;
-	const head = text.slice(0, SPEECH_LIMIT);
+/** `text` cut to `limit` at the last sentence (else word) boundary, with the pointer to the screen. */
+export function capSpeech(text: string, limit = SPEECH_LIMIT): string {
+	if (text.length <= limit) return text;
+	const head = text.slice(0, limit);
 	const stop = Math.max(
 		head.lastIndexOf(". "),
 		head.lastIndexOf("! "),
@@ -144,12 +144,20 @@ export function capSpeech(text: string): string {
 		head.lastIndexOf("\n"),
 	);
 	const space = head.lastIndexOf(" ");
-	const cut = stop > SPEECH_LIMIT / 2 ? stop + 1 : space > 0 ? space : SPEECH_LIMIT;
+	const cut = stop > limit / 2 ? stop + 1 : space > 0 ? space : limit;
 	return `${sentence(head.slice(0, cut).trimEnd())} ${REST_ON_SCREEN}`;
 }
 
-/** What a pending `ask` sounds like: the question, then its numbered options. */
+/** What a pending `ask` sounds like: what it is about, the question, then its numbered options. */
 export function askSpeech(request: CollabUiRequest): string {
+	const question = questionSpeech(request);
+	const context = request.context ? speakableText(request.context) : "";
+	// A long explanation is cut, never the question it leads up to.
+	const room = SPEECH_LIMIT - question.length;
+	return context === "" || room <= 0 ? question : `${sentence(capSpeech(context, room))}\n${question}`;
+}
+
+function questionSpeech(request: CollabUiRequest): string {
 	const title = speakableText(request.title).replace(/\n/g, " ");
 	if (request.kind !== "select") return capSpeech(title);
 	const options = request.options.map((option, i) => {

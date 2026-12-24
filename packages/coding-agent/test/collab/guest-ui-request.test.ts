@@ -643,6 +643,53 @@ describe("guest HTML form race", () => {
 		expect(await result).toEqual({ data: { plan: "v2", db: "sqlite", extras: ["queue"], workers: 0 } });
 	});
 
+	it("sends the text each question is about along with it", async () => {
+		const { controller, guest } = await openAsk();
+		const result = controller.showFormDialog(`<form>
+			<p>The migration locks the table.</p>
+			<ul><li>About 5 minutes</li><li>No rollback</li></ul>
+			<fieldset><legend>Run it now?</legend>
+				<label><input type="radio" name="run" value="yes"> Yes</label>
+				<label><input type="radio" name="run" value="no"> No</label>
+			</fieldset>
+			<p>The log goes to the ticket.</p>
+			<label>Which ticket? <input name="ticket"></label>
+		</form>`);
+		const about = "The migration locks the table.\n\n- About 5 minutes\n- No rollback";
+		expect(await answer(guest, "select", "Other (type your own)")).toMatchObject({
+			title: "Run it now?",
+			context: about,
+		});
+		expect((await answer(guest, "editor", "tonight")).context).toBe(about);
+		expect(await answer(guest, "editor", "T-1")).toMatchObject({
+			title: "Which ticket?",
+			context: "The log goes to the ticket.",
+		});
+		expect(await result).toEqual({ data: { run: "tonight", ticket: "T-1" } });
+	});
+
+	it("sends a deck's text with its cards", async () => {
+		const { controller, guest } = await openAsk();
+		const result = controller.showFormDialog(`<form><p>Which findings should I fix?</p><booldeck>
+			<card name="a"><p>Slow query</p><p>Runs once per row.</p></card>
+			<card name="b"><p>Stale badge</p></card>
+		</booldeck></form>`);
+		const first = await answer(guest, "select", "Skip");
+		expect(first.title).toBe("Slow query");
+		expect(first.context).toBe("Which findings should I fix?\n\nRuns once per row.");
+		expect(await answer(guest, "select", "Skip")).not.toHaveProperty("context");
+		expect(await result).toEqual({ data: {} });
+	});
+
+	it("still asks when the text is too long to send whole", async () => {
+		const { controller, guest } = await openAsk();
+		const result = controller.showFormDialog(
+			`<form><pre>${"\u0001x".repeat(1024 * 1024)}</pre><label>Name <input name="name"></label></form>`,
+		);
+		expect((await answer(guest, "editor", "Ada")).title).toBe("Name");
+		expect(await result).toEqual({ data: { name: "Ada" } });
+	});
+
 	it("takes a guest's Other text as a radio's value and appends it to a checkbox group", async () => {
 		const { controller, guest } = await openAsk();
 		const result = controller.showFormDialog(`<form>

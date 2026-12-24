@@ -650,6 +650,7 @@ export const Composer = memo(function Composer({
 					{tasks !== null && <TaskProgress {...tasks} />}
 					{handsFree.status}
 					<div className="sh-ask-body">
+						{uiRequest.context && <div className="sh-ask-context">{uiRequest.context}</div>}
 						<AskTitle title={uiRequest.title} />
 						{uiRequest.kind === "select" && approvalGrants && typeof uiRequest.approval === "object" ? (
 							<ApprovalChoices

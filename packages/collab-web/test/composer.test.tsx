@@ -41,6 +41,19 @@ it("offers host choices and their descriptions to mobile guests", () => {
 	for (const label of ["Continue?", "Yes", "Stop here"]) expect(html).toContain(label);
 });
 
+it("shows what a question is about above it", () => {
+	const context = "The migration locks the table.";
+	const requests: NonNullable<ComposerProps["uiRequest"]>[] = [
+		{ reqId: 1, kind: "select", title: "Run it now?", context, options: ["Yes"] },
+		{ reqId: 2, kind: "editor", title: "Run it now?", context },
+	];
+	for (const request of requests) {
+		const html = render(request);
+		expect(html).toContain(context);
+		expect(html.indexOf(context)).toBeLessThan(html.indexOf("Run it now?"));
+	}
+});
+
 function buttons(html: string): string[] {
 	const found: string[] = [];
 	new HTMLRewriter()

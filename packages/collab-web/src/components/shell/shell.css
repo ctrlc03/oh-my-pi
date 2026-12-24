@@ -1463,6 +1463,14 @@
 	flex: none;
 }
 
+.sh-ask-context {
+	font-size: 13.5px;
+	line-height: 1.5;
+	color: var(--fg);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
 .sh-ask-title {
 	display: grid;
 	gap: 4px;

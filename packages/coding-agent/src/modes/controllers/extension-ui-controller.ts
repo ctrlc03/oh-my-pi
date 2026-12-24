@@ -14,7 +14,7 @@ import { bubblePaste, pathTo } from "@oh-my-pi/pi-tui/dispatch";
 import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
 import { widgetContext, widgetFor } from "@oh-my-pi/pi-tui/term/widgets";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, logger, truncate } from "@oh-my-pi/pi-utils";
 import type { CollabUiRequestDraft, CollabUiSelectItem } from "@oh-my-pi/pi-wire";
 import type { CollabHost } from "../../collab/host";
 import type {
@@ -56,11 +56,14 @@ import { normalizeCustomMessagePayload, USER_INTERRUPT_LABEL } from "../../sessi
 import { launchTerminal } from "../../subprocess/terminal-launch";
 import { approvalAnswerForChoice, approvalChoiceLabels, approvalOnceLabel } from "../../tools/approval";
 import {
+	cardContext,
 	cardQuestion,
 	choiceValue,
 	defaultFormData,
+	fieldContexts,
 	fieldError,
 	fieldQuestions,
+	formContext,
 	type HtmlFormData,
 	type HtmlFormResult,
 	type HtmlFormValue,
@@ -205,6 +208,17 @@ function givenFormAnswers(form: HtmlForm, given: HtmlFormResult): ExtensionFormD
 
 /** The Decline button of a declinable form; see `ExtensionUIContext.declinableFormDialog`. */
 const DECLINE_ACTIONS: readonly HtmlFormAction[] = [{ id: "decline", label: "Decline" }];
+
+/** What a guest is asked: the question and, when the form has some, the text it is about. */
+type GuestPrompt = Pick<CollabUiRequestDraft, "title" | "context">;
+
+/** A context past this is cut: a request over the replication limit would not reach the guest at all. */
+const MAX_GUEST_CONTEXT_CHARS = 64 * 1024;
+
+function guestPrompt(question: string, context: string): GuestPrompt {
+	const title = sanitizeCarriageReturns(question);
+	return context ? { title, context: truncate(sanitizeCarriageReturns(context), MAX_GUEST_CONTEXT_CHARS) } : { title };
+}
 
 export class ExtensionUiController {
 	#extensionTerminalInputEntries = new Set<{ active: boolean; unsubscribe: () => void }>();
@@ -1133,7 +1147,7 @@ export class ExtensionUiController {
 	/**
 	 * A guest's run through the form's named fields: choice groups as selects (defaults preselected),
 	 * text fields as prefilled editors, then named cards as selects of their two sides and Skip; re-asked
-	 * with the reason when an answer breaks a rule.
+	 * with the reason when an answer breaks a rule. Each carries the form text that belongs to it.
 	 */
 	async #runGuestForm(
 		host: CollabHost,
@@ -1141,20 +1155,25 @@ export class ExtensionUiController {
 		signal: AbortSignal,
 	): Promise<GuestResult<ExtensionFormDialogResult>> {
 		const questions = fieldQuestions(form);
+		const contexts = fieldContexts(form);
 		const data: HtmlFormData = Object.fromEntries(form.hidden);
 		for (const field of form.fields) {
 			if (!field.name) continue;
-			const question = sanitizeCarriageReturns(questions.get(field) ?? field.name);
+			const prompt = guestPrompt(questions.get(field) ?? field.name, contexts.get(field) ?? "");
 			const result =
 				field.kind === "choice"
-					? await this.#runGuestFormChoice(host, field, question, signal)
-					: await this.#runGuestFormText(host, field, question, signal);
+					? await this.#runGuestFormChoice(host, field, prompt, signal)
+					: await this.#runGuestFormText(host, field, prompt, signal);
 			if (result.kind !== "answered") return result;
 			if (result.value !== undefined) data[field.name] = result.value;
 		}
+		// The form's own text goes with its first card, the first thing the guest sees of a deck.
+		let intro = formContext(form).join("\n\n");
 		for (const card of form.cards) {
 			if (!card.name) continue;
-			const result = await this.#runGuestCard(host, card, sanitizeCarriageReturns(cardQuestion(card)), signal);
+			const context = [intro, cardContext(card)].filter(Boolean).join("\n\n");
+			intro = "";
+			const result = await this.#runGuestCard(host, card, guestPrompt(cardQuestion(card), context), signal);
 			if (result.kind !== "answered") return result;
 			if (result.value !== undefined) data[card.name] = result.value;
 		}
@@ -1165,7 +1184,7 @@ export class ExtensionUiController {
 	async #runGuestCard(
 		host: CollabHost,
 		card: SwipeCard,
-		question: string,
+		prompt: GuestPrompt,
 		signal: AbortSignal,
 	): Promise<GuestResult<boolean | undefined>> {
 		const rows = disambiguateDisplayLabels(
@@ -1176,7 +1195,7 @@ export class ExtensionUiController {
 			host,
 			{
 				kind: "select",
-				title: question,
+				...prompt,
 				options: [...rows, ASK_SKIP_CARD_OPTION],
 				helpText: guestAskHelpText("select"),
 			},
@@ -1194,7 +1213,7 @@ export class ExtensionUiController {
 	async #runGuestFormChoice(
 		host: CollabHost,
 		field: ChoiceField,
-		question: string,
+		prompt: GuestPrompt,
 		signal: AbortSignal,
 	): Promise<GuestResult<HtmlFormValue | undefined>> {
 		const enabled = field.options.flatMap((option, index) => (option.disabled ? [] : [index]));
@@ -1219,7 +1238,7 @@ export class ExtensionUiController {
 			const request: CollabUiRequestDraft = field.multi
 				? {
 						kind: "select",
-						title: question,
+						...prompt,
 						options: [...rows, ASK_NEXT_OPTION],
 						selectionMarker: "checkbox",
 						checkedIndices,
@@ -1228,7 +1247,7 @@ export class ExtensionUiController {
 					}
 				: {
 						kind: "select",
-						title: question,
+						...prompt,
 						options: rows,
 						initialIndex: Math.max(0, preselected),
 						selectionMarker: "radio",
@@ -1245,7 +1264,7 @@ export class ExtensionUiController {
 					continue;
 				}
 				// A free-text answer on one line.
-				const typed = await this.#requestGuestAsk(host, { kind: "editor", title: question }, signal);
+				const typed = await this.#requestGuestAsk(host, { kind: "editor", ...prompt }, signal);
 				if (typed.kind === "unavailable") return typed;
 				const text = typed.kind === "answered" ? typed.value.replace(/[\r\n]+/g, " ") : undefined;
 				// A cancelled or blank Other answer re-shows a radio group's options, leaves a checkbox's Other unchecked.
@@ -1273,7 +1292,7 @@ export class ExtensionUiController {
 	async #runGuestFormText(
 		host: CollabHost,
 		field: TextField,
-		question: string,
+		prompt: GuestPrompt,
 		signal: AbortSignal,
 	): Promise<GuestResult<HtmlFormValue>> {
 		let text = field.value;
@@ -1283,7 +1302,8 @@ export class ExtensionUiController {
 				host,
 				{
 					kind: "editor",
-					title: error ? `${question} (${error})` : question,
+					...prompt,
+					title: error ? `${prompt.title} (${error})` : prompt.title,
 					prefill: text,
 				},
 				signal,

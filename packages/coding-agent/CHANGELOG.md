@@ -24,6 +24,7 @@
 
 ### Fixed
 
+- A question asked with an HTML form reached collab guests (the web and desktop app, `omp join`) as bare options; the text around each question now comes with it.
 - Resuming a session by its id (`omp -r <id>`, a session reopened from the collab app, RPC `open_session`) no longer reads every other session of the folder first. The file name already says which session it holds, so only that file's start is read; before, one sibling of a few hundred MB cost tens of seconds on a busy computer, and the collab app gave up with "omp did not start hosting in time" (`findSessionByResumeArg` in `src/session/session-listing.ts`).
 
 ## [19.8.14] - 2026-12-24

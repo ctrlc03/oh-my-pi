@@ -80,6 +80,21 @@ describe("askSpeech", () => {
 		expect(askSpeech(request)).toBe("Which branch?\nOptions:\n1, main.\n2, feature.");
 	});
 
+	it("reads what the question is about first, and cuts that rather than the options", () => {
+		const request: CollabUiRequest = {
+			...base,
+			kind: "select",
+			title: "Run it now?",
+			context: "The table is locked.",
+			options: ["Yes", "No"],
+		};
+		const question = "Run it now?\nOptions:\n1, Yes.\n2, No.";
+		expect(askSpeech(request)).toBe(`The table is locked.\n${question}`);
+		const long = askSpeech({ ...request, context: "It takes a while. ".repeat(SPEECH_LIMIT) });
+		expect(long.endsWith(question)).toBe(true);
+		expect(long.length).toBeLessThan(SPEECH_LIMIT + 100);
+	});
+
 	it("reads an editor question without options", () => {
 		expect(askSpeech({ ...base, kind: "editor", title: "Commit message" })).toBe("Commit message");
 	});

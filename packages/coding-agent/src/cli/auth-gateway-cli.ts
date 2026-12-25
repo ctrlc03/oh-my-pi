@@ -120,9 +120,9 @@ async function openGatewayAuthStorage(
 ): Promise<{ storage: AuthStorage; settings: Settings }> {
 	const settings = await resolveEffectiveSettings();
 	applyUnpausedProviders(settings);
-	const { accountPolicies, defaultReservePct } = await loadEffectiveAuthAccountPolicyConfig({ settings });
+	const policyConfig = await loadEffectiveAuthAccountPolicyConfig({ settings });
 	const { store, sourceLabel } = await openAuthCredentialStore({ brokerConfig });
-	const storage = new AuthStorage(store, { sourceLabel, accountPolicies, defaultReservePct });
+	const storage = new AuthStorage(store, { sourceLabel, ...policyConfig });
 	return { storage, settings };
 }
 

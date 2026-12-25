@@ -1,8 +1,8 @@
 /**
  * Provider accounts beside the usage limits (companion capability `canAccounts`): which windows belong to
- * which of a provider's stored accounts, and which account new sessions start on. A provider with one
+ * which of a provider's stored accounts, and which account is used first. A provider with one
  * account has nothing to choose, so it keeps the plain window group; from two accounts on, the provider
- * shows each account with its own windows and a way to make one the default. Pure.
+ * shows each account with its own windows and a way to use one first. Pure.
  */
 
 import type { WireLimitWindow } from "@oh-my-pi/pi-wire";
@@ -42,7 +42,7 @@ export interface AccountsSection {
 	/** The provider of the open session. */
 	active: boolean;
 	accounts: AccountEntry[];
-	/** True while no account is the default: omp ranks the accounts by usage headroom for each new session. */
+	/** True while no account is chosen: omp ranks the accounts by usage for each session. */
 	automatic: boolean;
 	/** Windows the host reports that no single account owns (two accounts share an email, or none matches). */
 	unattributed: LimitGroup[];

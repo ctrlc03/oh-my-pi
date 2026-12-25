@@ -1427,7 +1427,7 @@ export type CompanionRequest =
 	| BakeoffRequest
 	/** High-stakes sessions (needs `canHighStakes`); see `@oh-my-pi/pi-wire/stakes`. */
 	| StakesRequest
-	/** The computer's provider accounts and which one new sessions start on (needs `canAccounts`); see `@oh-my-pi/pi-wire/accounts`. */
+	/** The computer's provider accounts and which one is used first (needs `canAccounts`); see `@oh-my-pi/pi-wire/accounts`. */
 	| AccountsRequest
 	/** The disk guard (needs `canDiskGuard`); see `@oh-my-pi/pi-wire/disk`. */
 	| DiskRequest
@@ -1902,7 +1902,7 @@ export interface CompanionSnapshot {
 	transcribe: TranscribeInfo | null;
 	/** Power of the computer, while the companion reports it. */
 	power: CompanionPower | null;
-	/** The companion lists the computer's provider accounts and sets the one new sessions start on (`accounts` request). */
+	/** The companion lists the computer's provider accounts and sets the one used first (`accounts` request). */
 	canAccounts: boolean;
 	/** The companion watches free disk space and cleans build output (`disk-*` requests). */
 	canDiskGuard: boolean;
@@ -2500,9 +2500,9 @@ export class CompanionClient {
 	}
 
 	/**
-	 * The computer's provider accounts, `preferred` marking the one new sessions start on. `use` makes an account the
-	 * default first (`identityKey: null` returns that provider to automatic, where omp ranks its accounts by usage
-	 * headroom); sessions already running keep their account. Rejects with the reason when omp refuses (needs `canAccounts`).
+	 * The computer's provider accounts, `preferred` marking the one used before the others. `use` changes that first
+	 * (`identityKey: null` returns the provider to automatic, where omp ranks its accounts by usage); running sessions
+	 * follow at their next request. Rejects with the reason when omp refuses (needs `canAccounts`).
 	 */
 	async accounts(use?: AccountChoice): Promise<AccountRow[]> {
 		return (await this.#call({ t: "accounts", use }, "accounts")).accounts;

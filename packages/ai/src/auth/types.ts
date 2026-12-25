@@ -339,11 +339,16 @@ export interface CredentialDisabledEvent {
  */
 export type OAuthRefreshReason = "auth-recovery" | "usage-probe";
 
+/** Provider id to the identity key of the account to use up before the provider's others. */
+export type PreferredAccounts = Readonly<Record<string, string>>;
+
 /** Configuration supplied when constructing credential storage. */
 export type AuthStorageOptions = {
 	usageProviderResolver?: (provider: Provider) => UsageProvider | undefined;
 	rankingStrategyResolver?: (provider: Provider) => CredentialRankingStrategy | undefined;
 	accountPolicies?: AuthAccountPolicies;
+	/** See {@link PreferredAccounts}; providers left out rank their accounts by usage. */
+	preferredAccounts?: PreferredAccounts;
 	/** Global reserve fallback for accounts without a matching reservePct policy. */
 	defaultReservePct?: number;
 	usageFetch?: typeof fetch;
@@ -1389,6 +1394,11 @@ export interface SessionsApi {
 	 * headroom, before considering a model/provider fallback.
 	 */
 	release(provider: string, sessionId: string): boolean;
+	/**
+	 * Forget which account every session of `provider` was on, explicit pins included, so a newly
+	 * chosen account serves them all. Absent on worker seams.
+	 */
+	clearProvider?(provider: string): void;
 	/**
 	 * Read-only display and usage-attribution surface: the credential row that
 	 * most recently served `sessionId` for `provider`, including API-key rows

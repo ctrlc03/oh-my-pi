@@ -55,7 +55,7 @@ export default class Usage extends Command {
 		"# Saved Codex, Claude and omp pass rate-limit resets per account: credential ids, each reset's id, and what each Claude reset clears\n  omp usage reset",
 		"# Spend one saved reset on a listed account\n  omp usage reset codex/3",
 		"# Spend exactly the named reset (required when an account holds resets that clear different limits)\n  omp usage reset anthropic/5:launch-2610-fable",
-		"# Start new Anthropic sessions on one account (`auto` ranks by usage headroom again)\n  omp usage use anthropic/email:you@example.com|org:<org-id>",
+		"# Use one Anthropic account up before the others (`auto` lets omp pick again)\n  omp usage use anthropic/email:you@example.com|org:<org-id>",
 		"# Invalidate cached usage reports for all providers\n  omp usage invalidate",
 		"# Invalidate cached usage reports for a specific provider\n  omp usage invalidate --provider anthropic",
 	];

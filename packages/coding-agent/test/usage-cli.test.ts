@@ -1169,7 +1169,7 @@ describe("omp usage use", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("marks the account new sessions start on, only for an account a store carries, and clears it with auto", async () => {
+	it("marks the account used first, only for an account a store carries, and clears it with auto", async () => {
 		const authStorage = memoryAuthStorage();
 		await authStorage.credentials.set("anthropic", [
 			oauth("access-a", { email: "a@example.com" }),
@@ -1190,8 +1190,12 @@ describe("omp usage use", () => {
 		try {
 			expect(await preferred()).toEqual([]);
 
+			// An account pinned to a session before the choice does not hold that session back.
+			const other = authStorage.oauth.accounts("anthropic").find(account => account.email === "a@example.com");
+			authStorage.sessions.pin("anthropic", "S1", other!.credentialId);
 			await runUsageCommand({ action: "use", target: "anthropic/email:b@example.com" });
 			expect(await preferred()).toEqual(["email:b@example.com"]);
+			expect(authStorage.oauth.accounts("anthropic", "S1").some(account => account.active)).toBe(false);
 
 			// A key no stored account carries is refused, and the choice stays.
 			process.exitCode = 0;

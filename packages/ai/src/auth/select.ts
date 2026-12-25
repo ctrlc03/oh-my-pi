@@ -99,6 +99,12 @@ export type TryOAuthOptions = {
 	sessionBasis?: SessionCredential;
 };
 
+/**
+ * A session on another account returns to the preferred one only while at least this share of its
+ * tightest window is left: a move re-reads the whole prompt, which the last few percent would not repay.
+ */
+const PREFERRED_RETURN_FRACTION = 0.05;
+
 /** Services consulted by CredentialSelector for policy, usage, blocks, refresh, and session affinity. */
 export interface CredentialSelectorDeps {
 	store: AuthCredentialStore;
@@ -720,6 +726,8 @@ export class CredentialSelector {
 				reserveMeasured: reserveFraction !== undefined && remainingFraction !== undefined,
 				accountPriority: policy?.priority === undefined || !Number.isFinite(policy.priority) ? 0 : policy.priority,
 				allowanceSpent: remainingFraction === 0,
+				preferred: this.#deps.policies.isPreferred(args.provider, selection.credential),
+				remainingFraction,
 				reclaimReady:
 					!blocked &&
 					policy?.reclaimAbovePct !== undefined &&
@@ -844,10 +852,16 @@ export class CredentialSelector {
 			sessionPreferredCanRefreshOrUse &&
 			!this.#deps.blocks.isBlocked(provider, providerKey, sessionPreferredIndex, blockScopes);
 		const sessionPinIsExplicit = sessionCredential?.type === "oauth" && sessionCredential.explicit === true;
+		const preferredAccount = credentials.find(({ credential }) =>
+			this.#deps.policies.isPreferred(provider, credential),
+		);
 		const rankDespitePin =
 			!sessionPreferredIsAvailable ||
 			!sessionPreferredIsWarm ||
 			hasPlanRequirement ||
+			(preferredAccount !== undefined &&
+				preferredAccount.index !== sessionPreferredIndex &&
+				!sessionPinIsExplicit) ||
 			((policyReserveEnabled || tierDiscriminates) && !sessionPinIsExplicit);
 		// A warm automatic pin whose allowance is spent keeps serving on paid overage
 		// (Codex credits) and is never blocked, so check it and rank when spent: a
@@ -867,7 +881,7 @@ export class CredentialSelector {
 		// sibling — this respects the residual value of a same-account shared static prefix that other
 		// workspace traffic may have kept warm, while still rotating away from a clearly-worse account.
 		const baseRankingOrder = credentials.map((_credential, index) => index);
-		const policyOrder = hasPriorityPolicy
+		const priorityOrder = hasPriorityPolicy
 			? [...baseRankingOrder].sort((leftIndex, rightIndex) => {
 					const leftPriority =
 						this.#deps.policies.forCredential(provider, credentials[leftIndex]!.credential)?.priority ?? 0;
@@ -876,6 +890,9 @@ export class CredentialSelector {
 					return rightPriority - leftPriority || leftIndex - rightIndex;
 				})
 			: order;
+		const preferredPos = preferredAccount ? credentials.indexOf(preferredAccount) : -1;
+		const policyOrder =
+			preferredPos === -1 ? priorityOrder : [preferredPos, ...priorityOrder.filter(index => index !== preferredPos)];
 		let rankingOrder = shouldRank && sessionId ? baseRankingOrder : policyOrder;
 		const sessionPreferredRankingPos =
 			shouldRank && sessionId && sessionPreferredIndex !== undefined && !hasPlanRequirement
@@ -914,6 +931,7 @@ export class CredentialSelector {
 							selection,
 							usage,
 							usageChecked: selection.index === sessionPreferredIndex && sessionPreferredUsage !== undefined,
+							preferred: selection === preferredAccount,
 							serviceTierOffered:
 								tier && currentIndex !== -1
 									? this.#offersServiceTier(provider, providerKey, selection, usage, tier, currentIndex)
@@ -952,7 +970,19 @@ export class CredentialSelector {
 			candidate => candidate.selection.index === sessionPreferredIndex && !blockedNow(candidate.selection),
 		);
 		const preferredCandidate = sessionPreferredCandidate === -1 ? undefined : candidates[sessionPreferredCandidate];
-		// A warm automatic pin normally wins. Four policies may evict it, each only
+		// The account the user chose takes a session back from any other one as soon as it can serve again.
+		const preferredTakesOver = (excludePreflightFailures: boolean): boolean => {
+			if (sessionPinIsExplicit || preferredCandidate === undefined || preferredCandidate.preferred) return false;
+			const chosen = candidates.find(candidate => candidate.preferred);
+			return (
+				chosen !== undefined &&
+				!(excludePreflightFailures && preflightFailures.has(chosen)) &&
+				!blockedNow(chosen.selection) &&
+				(chosen.remainingFraction ?? 1) >= PREFERRED_RETURN_FRACTION &&
+				!(preferredCandidate.serviceTierOffered === true && chosen.serviceTierOffered !== true)
+			);
+		};
+		// Otherwise a warm automatic pin normally wins. Four policies may evict it, each only
 		// while a sibling is confirmed better: service tier (unblocked sibling
 		// confirmed to offer the requested tier while the pin is not), reserve
 		// (sibling measured outside reserve), spent allowance (unblocked sibling with
@@ -962,6 +992,9 @@ export class CredentialSelector {
 		// that are not, since only it can serve what the request asked for.
 		const automaticPinWouldBeEvicted = (excludePreflightFailures: boolean): boolean => {
 			if (sessionPinIsExplicit || preferredCandidate === undefined) return false;
+			if (preferredTakesOver(excludePreflightFailures)) return true;
+			// The chosen account is used up: only the tier, a block, or spent allowance moves a session off it.
+			const pinIsChosen = preferredCandidate.preferred === true;
 			const rankedWinner = candidates.find(
 				candidate =>
 					candidate !== preferredCandidate &&
@@ -970,6 +1003,7 @@ export class CredentialSelector {
 			);
 			const pinOffersTier = preferredCandidate.serviceTierOffered === true;
 			if (
+				!pinIsChosen &&
 				rankedWinner?.reclaimReady === true &&
 				(rankedWinner.accountPriority ?? 0) > (preferredCandidate.accountPriority ?? 0) &&
 				!(pinOffersTier && rankedWinner.serviceTierOffered !== true)
@@ -985,6 +1019,7 @@ export class CredentialSelector {
 					return true;
 				}
 				if (
+					!pinIsChosen &&
 					preferredCandidate.inReserve === true &&
 					candidate.reserveMeasured === true &&
 					candidate.inReserve === false
@@ -1003,7 +1038,9 @@ export class CredentialSelector {
 		if (
 			!hasPlanRequirement &&
 			sessionPreferredCandidate > 0 &&
-			(!shouldRank || sessionPinIsExplicit || (sessionPreferredIsWarm && !pinEvictedBeforePreflight))
+			((!shouldRank && !preferredTakesOver(false)) ||
+				sessionPinIsExplicit ||
+				(sessionPreferredIsWarm && !pinEvictedBeforePreflight))
 		) {
 			const [preferred] = candidates.splice(sessionPreferredCandidate, 1);
 			candidates.unshift(preferred);

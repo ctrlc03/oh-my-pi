@@ -7,7 +7,9 @@ import type {
 	AuthCredential,
 	OAuthAccountIdentity,
 	OAuthCredential,
+	PreferredAccounts,
 } from "./types";
+import { resolveCredentialIdentityKey } from "./sqlite-credential-store";
 import { DEFAULT_USAGE_RESERVE_PCT } from "./types";
 
 /** Whether every identity field set on `selector` matches `identity`. */
@@ -24,10 +26,15 @@ export function matchesAuthAccountSelector(selector: AuthAccountSelector, identi
 export class AccountPolicies {
 	#accountPolicies: AuthAccountPolicies;
 	#defaultReservePct: number;
+	#preferredAccounts: PreferredAccounts;
 	/** Indexes of policies already warned as unmatched; validation runs on every selection. */
 	#warnedUnmatched = new Set<number>();
 
-	constructor(policies: AuthAccountPolicies, defaultReservePct: number | undefined) {
+	constructor(
+		policies: AuthAccountPolicies,
+		defaultReservePct: number | undefined,
+		preferredAccounts: PreferredAccounts = {},
+	) {
 		const effectiveDefaultReservePct =
 			typeof defaultReservePct === "number" && Number.isFinite(defaultReservePct)
 				? Math.max(0, Math.min(100, defaultReservePct))
@@ -35,6 +42,7 @@ export class AccountPolicies {
 		AccountPolicies.#validateAccountPolicyConfiguration(policies, effectiveDefaultReservePct);
 		this.#accountPolicies = policies;
 		this.#defaultReservePct = effectiveDefaultReservePct;
+		this.#preferredAccounts = preferredAccounts;
 	}
 
 	/** Global usage reserve (0–100) for accounts without a per-account `reservePct`. */
@@ -51,11 +59,13 @@ export class AccountPolicies {
 		policies: AuthAccountPolicies,
 		defaultReservePct: number | undefined,
 		storedCredentials: ReadonlyMap<string, readonly AuthCredential[]> = new Map(),
+		preferredAccounts: PreferredAccounts = {},
 	): void {
-		const next = new AccountPolicies(policies, defaultReservePct);
+		const next = new AccountPolicies(policies, defaultReservePct, preferredAccounts);
 		for (const [provider, credentials] of storedCredentials) next.validateFor(provider, credentials);
 		this.#accountPolicies = next.#accountPolicies;
 		this.#defaultReservePct = next.#defaultReservePct;
+		this.#preferredAccounts = next.#preferredAccounts;
 		this.#warnedUnmatched = next.#warnedUnmatched;
 	}
 
@@ -177,6 +187,18 @@ export class AccountPolicies {
 	find(provider: string, identity: OAuthAccountIdentity): AuthAccountPolicy | undefined {
 		return this.#accountPolicies.find(
 			policy => policy.provider === provider && matchesAuthAccountSelector(policy.account, identity),
+		);
+	}
+
+	/** Whether `credential` is the account the user chose to use up before the provider's others. */
+	isPreferred(provider: string, credential: AuthCredential): boolean {
+		const identityKey = Object.hasOwn(this.#preferredAccounts, provider)
+			? this.#preferredAccounts[provider]
+			: undefined;
+		return (
+			identityKey !== undefined &&
+			credential.type === "oauth" &&
+			resolveCredentialIdentityKey(provider, credential) === identityKey
 		);
 	}
 

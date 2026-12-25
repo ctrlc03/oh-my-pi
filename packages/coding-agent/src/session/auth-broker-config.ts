@@ -52,7 +52,7 @@ import {
 	cfgUsageRefreshInterval,
 	usageRefreshIntervalMs,
 } from "../config/model-settings";
-import { cfgRetryUsageReservePct } from "./settings";
+import { cfgProvidersPreferredAccounts, cfgRetryUsageReservePct, validatePreferredAccounts } from "./settings";
 
 export { type AuthBrokerClientConfig, getAuthBrokerTokenFilePath };
 
@@ -117,15 +117,19 @@ export async function resolveEffectiveSettings({
 	return Settings.loadReadOnly({ cwd, agentDir });
 }
 
-/** Resolve `auth.accountPolicies` + `retry.usageReservePct` from effective settings (SDK discovery, auth-gateway). */
+/**
+ * Resolve `auth.accountPolicies`, `retry.usageReservePct` and `providers.preferredAccounts` from effective
+ * settings (SDK discovery, auth-gateway).
+ */
 export async function loadEffectiveAuthAccountPolicyConfig(
 	scope: EffectiveSettingsScope = {},
 ): Promise<AuthAccountPolicyConfig> {
 	const settings = await resolveEffectiveSettings(scope);
-	return loadAuthAccountPolicyConfig({
+	const config = await loadAuthAccountPolicyConfig({
 		accountPolicies: cfgAuthAccountPolicies.get(settings),
 		usageReservePct: cfgRetryUsageReservePct.get(settings),
 	});
+	return { ...config, preferredAccounts: validatePreferredAccounts(cfgProvidersPreferredAccounts.get(settings)) };
 }
 
 /**
@@ -186,6 +190,7 @@ export async function credentialStoreLabel(provider: string): Promise<string> {
 /** Settings a long-lived auth storage follows (see {@link createAuthStorageSettingsSync}). */
 const cfgAuthStorageSettings = combine({
 	accountPolicies: cfgAuthAccountPolicies,
+	preferredAccounts: cfgProvidersPreferredAccounts,
 	usageReservePct: cfgRetryUsageReservePct,
 	unpausedProviders: cfgOperatorUnpausedProviders,
 	usageRefreshInterval: cfgUsageRefreshInterval,
@@ -214,7 +219,7 @@ export interface AuthStorageSettingsSync {
 
 /**
  * Keeps a long-lived `authStorage` in step with the auth settings of `scope`:
- * - `auth.accountPolicies` / `retry.usageReservePct` re-apply account routing policy.
+ * - `auth.accountPolicies` / `retry.usageReservePct` / `providers.preferredAccounts` re-apply account routing policy.
  * - `auth.unpausedProviders` (operator layers only) re-applies which paused providers are back
  *   on — loaded credential pools refilter on their next read — and refreshes `modelRegistry`'s
  *   catalog for each newly unpaused provider, as a login does.
@@ -319,6 +324,7 @@ export function createAuthStorageSettingsSync(
 	const stopPolicies = cfgAuthStorageSettings.listen(settings, (next, previous) => {
 		const policiesChanged =
 			next.usageReservePct !== previous.usageReservePct ||
+			!Bun.deepEquals(next.preferredAccounts, previous.preferredAccounts) ||
 			!Bun.deepEquals(next.accountPolicies, previous.accountPolicies);
 		const unpausedChanged = !Bun.deepEquals(next.unpausedProviders, previous.unpausedProviders);
 		const unpausedAdded = next.unpausedProviders.filter(provider => !previous.unpausedProviders.includes(provider));
@@ -404,6 +410,7 @@ export async function discoverSessionAuthStorage(
 		accountPolicies: discoveryOptions.accountPolicies ?? cfgAuthAccountPolicies.get(effective),
 		authStorageOptions: {
 			...discoveryOptions.authStorageOptions,
+			preferredAccounts: validatePreferredAccounts(cfgProvidersPreferredAccounts.get(effective)),
 			defaultReservePct:
 				discoveryOptions.authStorageOptions?.defaultReservePct ?? cfgRetryUsageReservePct.get(effective),
 		},

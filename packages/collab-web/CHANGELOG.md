@@ -4,6 +4,7 @@
 
 ### Added
 
+- The limits sheet chooses the account omp uses up first (_Use this first_), for running sessions too, instead of the one new sessions start on.
 - A question from the agent shows the explanation written with it above the options (`context` on `ui-request`, `Composer.tsx`), and voice mode reads it out. Needs an omp that sends it.
 - Added the time to every block of the transcript (see the README, _Block times_; `src/lib/block-time.ts`, `BlockTime.tsx`): prompts, replies, thinking, tool calls, folded runs, notices and dividers.
 - Added each session's speed to Mission control (`src/lib/speed.ts`): a tile shows the model's writing speed, its wait for the first token and its cache share over the last 20 requests, and *Fastest* orders every session by writing speed. Needs an omp that reports it.

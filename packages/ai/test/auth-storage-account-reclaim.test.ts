@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
+import { resolveCredentialIdentityKey } from "@oh-my-pi/pi-ai";
 import { type AuthAccountPolicies, AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
 import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
 import type { OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
@@ -258,6 +259,101 @@ describe("accountPolicies reclaimAbovePct", () => {
 		setUsage(A, "b", 0.86, 0.1);
 		setUsage(A, "c", 0, 0.1);
 		expect(await next(auth, A, "S1")).toBe("b");
+	});
+});
+
+describe("preferredAccounts", () => {
+	const A = "anthropic" as const;
+
+	function choose(auth: AuthStorage, accountId: string | undefined, defaultReservePct = 20): void {
+		const row = auth.credentials
+			.list(A)
+			.find(({ credential }) => credential.type === "oauth" && credential.accountId === accountId);
+		const key = row && resolveCredentialIdentityKey(A, row.credential);
+		if (accountId !== undefined && !key) throw new Error(`expected account ${accountId}`);
+		auth.setAccountPolicies({
+			accountPolicies: [],
+			defaultReservePct,
+			preferredAccounts: key ? { [A]: key } : {},
+		});
+	}
+
+	test("uses the chosen account down to its limit, then another, and returns after the reset", async () => {
+		const auth = await setup(A, [], ["a", "b"]);
+		choose(auth, "a");
+		setUsage(A, "b", 0, 0.1);
+		// Hot 5h window and inside the reserve: still the chosen account, for new and running sessions.
+		for (const used of [0.3, 0.9, 0.98]) {
+			setUsage(A, "a", used, 0.5);
+			expect(await next(auth, A, "S1")).toBe("a");
+			expect(await next(auth, A, `new-${used}`)).toBe("a");
+			await advance(auth, A, 10 * MIN);
+		}
+		setUsage(A, "a", 1, 0.5);
+		expect(await next(auth, A, "S1")).toBe("b");
+		expect(await next(auth, A, "new")).toBe("b");
+		// The window reset passes; the pin on B is warm throughout.
+		for (let step = 0; step < 7; step += 1) {
+			await advance(auth, A, 30 * MIN);
+			if (step < 5) expect(await next(auth, A, "S1")).toBe("b");
+		}
+		setUsage(A, "a", 0, 0.5);
+		expect(await next(auth, A, "S1")).toBe("a");
+	});
+
+	test("does not bring a warm session back for the last few percent", async () => {
+		const auth = await setup(A, [], ["a", "b"]);
+		setUsage(A, "a", 0.97, 0.5);
+		setUsage(A, "b", 0, 0.1);
+		expect(await next(auth, A, "S1")).toBe("b");
+		choose(auth, "a");
+		expect(await next(auth, A, "S1")).toBe("b");
+	});
+
+	test("moves running sessions when the choice changes and keeps them when it is cleared", async () => {
+		const auth = await setup(A, [], ["a", "b"]);
+		setUsage(A, "a", 0.2, 0.2);
+		setUsage(A, "b", 0.4, 0.6);
+		for (const chosen of ["a", "b", "a", "b"]) {
+			choose(auth, chosen);
+			expect(await next(auth, A, "S1")).toBe(chosen);
+			expect(await next(auth, A, "S1")).toBe(chosen);
+		}
+		choose(auth, undefined);
+		expect(await next(auth, A, "S1")).toBe("b");
+	});
+
+	test("yields to an account pinned for one session and to a session restriction", async () => {
+		const auth = await setup(A, [], ["a", "b"]);
+		setUsage(A, "a", 0.2, 0.2);
+		setUsage(A, "b", 0.2, 0.2);
+		choose(auth, "a");
+		const row = auth.credentials
+			.list(A)
+			.find(({ credential }) => "accountId" in credential && credential.accountId === "b");
+		if (!row) throw new Error("expected account b");
+		auth.sessions.pin(A, "pinned", row.id);
+		auth.sessions.restrict(A, "pool", [resolveCredentialIdentityKey(A, row.credential)!]);
+		expect(await next(auth, A, "pinned")).toBe("b");
+		expect(await next(auth, A, "pool")).toBe("b");
+	});
+
+	test("orders accounts of a provider without usage reports", async () => {
+		const auth = (storage = new AuthStorage(store, {
+			usageProviderResolver: () => undefined,
+			rankingStrategyResolver: () => undefined,
+		}));
+		await auth.credentials.set(
+			A,
+			["a", "b"].map(id =>
+				oauthCredential(id, { expires: Date.now() + WEEK, accountId: id, email: `${id}@example.com` }),
+			),
+		);
+		for (const chosen of ["b", "a", "b"]) {
+			choose(auth, chosen);
+			expect(await next(auth, A, "S1")).toBe(chosen);
+			expect(await next(auth, A, `new-${chosen}`)).toBe(chosen);
+		}
 	});
 });
 

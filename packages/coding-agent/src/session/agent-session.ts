@@ -506,7 +506,7 @@ import {
 } from "./codex-auto-reset";
 import { computeSessionContextBreakdownWithSavings } from "./context-usage-runtime";
 import { COST_GATE_NOTICE_SOURCE, type CostCapRefusal, CostGate, type CostGateApi } from "./cost-gate";
-import { applyPreferredAccounts, recordCredentialPin, seedCredentialPins } from "./credential-pin";
+import { recordCredentialPin, seedCredentialPins } from "./credential-pin";
 import { isDateCwdReminderControl } from "./date-cwd-reminder";
 import { EvalRunner, type EvalRunnerHost, type PythonExecuteOptions } from "./eval-runner";
 import {
@@ -789,8 +789,6 @@ import {
 	cfgPrewalkFrom,
 	cfgPrewalkInto,
 	cfgProvidersCacheWarming,
-	cfgProvidersPreferredAccounts,
-	validatePreferredAccounts,
 	cfgProvidersCacheRetention,
 	configuredCacheRetention,
 	cfgRetryModelFallback,
@@ -8997,20 +8995,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// broker, and losing them re-ranks onto a different account, cold-missing
 		// the account-scoped prompt cache. Skipped for fresh provider sessions —
 		// those explicitly want new routing identity.
-		const routedProviders = new Set<string>();
 		if (!this.#freshProviderSessionId) {
 			seedCredentialPins(this.#modelRegistry.authStorage, this.sessionManager, sid);
-			for (const provider of this.sessionManager.getCredentialPins().keys()) routedProviders.add(provider);
 		}
-		// A provider this session has no account for yet starts on the account the user made the
-		// default (`providers.preferredAccounts`, set from the collab app or `omp usage use`). Only
-		// new routing: a session that already ran keeps its account, whose prompt cache is scoped to it.
-		applyPreferredAccounts(
-			this.#modelRegistry.authStorage,
-			sid,
-			validatePreferredAccounts(cfgProvidersPreferredAccounts.get(this.settings)),
-			routedProviders,
-		);
 		// Keep every live advisor's provider identity in lockstep with the primary's
 		// across every session-boundary transition — including branch paths that
 		// skip conversation restore — so advisors never emit the previous

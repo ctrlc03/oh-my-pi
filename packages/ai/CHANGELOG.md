@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `preferredAccounts` to `AuthStorage`: the OAuth account of a provider that is used up before its others. Sessions on another account return to it once it can serve again.
+
 ## [19.8.13] - 2026-12-24
 
 ### Added

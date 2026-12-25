@@ -29,6 +29,7 @@ import {
 	DEFAULT_USAGE_RESERVE_PCT,
 	SqliteAuthCredentialStore,
 } from "../auth-storage";
+import type { PreferredAccounts } from "../auth/types";
 import type { CredentialEncryption } from "../auth/sqlite-credential-store";
 import * as AIError from "../error";
 import { AuthBrokerClient, type FetchSnapshotResult } from "./client";
@@ -287,6 +288,7 @@ async function readConfigYaml(agentDir: string): Promise<PersistedAuthSettings> 
 export interface AuthAccountPolicyConfig {
 	accountPolicies: AuthAccountPolicies;
 	defaultReservePct: number;
+	preferredAccounts?: PreferredAccounts;
 }
 
 export interface LoadAuthAccountPolicyConfigOptions extends AuthSettingsSource {

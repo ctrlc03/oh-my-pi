@@ -21,6 +21,7 @@
 - The Personal agent's rolling day and month limits (`session.spendLimits.dayUsd` / `.monthUsd`) are enforced by the session's cost gate (`RollingCostGate`, a `CostGate` that also consults the profile ledger) instead of a separate controller: a request is refused with the limits' own message (`Spend limit reached (… today)…`) while a window is at its limit, mid-turn included, and a refused prompt is handed back unsent rather than rejected with an error. The ledger no longer records a `tokens` field. One warning notice (source `cost-gate`) appears at 80% of a window.
 - The collab host's `state.spend` reports the cost gate's spend and `session.maxCost` (`{ costUsd, maxCostUsd, capped }`) and is present while that cap is set; routing's "cheaper tiers only" rule keys off 80% of `session.maxCost`.
 - `/refresh` is now `/reload`; `/refresh` still works as an alias.
+- The account chosen with `omp usage use` or in the collab app (`providers.preferredAccounts`) is now used up before the provider's others by every session and subagent, running ones included, and taken up again when its limit resets. Before, it only decided where a new session started.
 
 ### Fixed
 

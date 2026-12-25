@@ -1426,7 +1426,7 @@ interface OAuthIdentityKeyRow {
 	/** The login email and the provider's account id, which usage reports label the account by: lets a reader match a row to its usage windows. */
 	email?: string;
 	accountId?: string;
-	/** The account new sessions start on (`providers.preferredAccounts`); absent when the provider is automatic. */
+	/** The account used before the provider's others (`providers.preferredAccounts`); absent when the provider is automatic. */
 	preferred?: true;
 }
 
@@ -1434,8 +1434,8 @@ interface OAuthIdentityKeyRow {
  * Every OAuth account this process sees (after any broker account pool), with
  * the identity key that `task.agentAccountPools`, `sessions.restrict`, and
  * broker account pools match. Only the provider, the key, the display
- * identity (organization name, email, account id) and whether new sessions
- * start on it leave each credential; tokens never do.
+ * identity (organization name, email, account id) and whether it is used
+ * first leave each credential; tokens never do.
  */
 function collectOAuthIdentityKeys(
 	authStorage: AuthStorage,
@@ -1471,17 +1471,17 @@ function formatOAuthIdentityKeys(rows: readonly OAuthIdentityKeyRow[]): string {
 			continue;
 		}
 		const orgName = row.orgName ? sanitizeText(row.orgName.replace(/[\r\n\t]+/g, " ")) : undefined;
-		const notes = [orgName, row.preferred ? "default for new sessions" : undefined].filter(Boolean).join(" · ");
+		const notes = [orgName, row.preferred ? "used first" : undefined].filter(Boolean).join(" · ");
 		lines.push(notes ? `  ${row.identityKey.padEnd(width)}  ${chalk.dim(notes)}` : `  ${row.identityKey}`);
 	}
 	return lines.join("\n");
 }
 
 /**
- * `omp usage use <provider>/<identity key | auto>`: make one stored OAuth account the one new sessions
- * start on, or `auto` to let omp rank the provider's accounts by usage headroom again. Writes
- * `providers.preferredAccounts` in the global config; sessions already running keep their account
- * (switching one mid-conversation would cold-miss its account-scoped prompt cache).
+ * `omp usage use <provider>/<identity key | auto>`: use one stored OAuth account up before the provider's
+ * others, or `auto` to let omp rank them by usage again. Writes `providers.preferredAccounts` in the global
+ * config, which running sessions watch, and forgets which account each session was on so a pin made before
+ * does not hold one back.
  */
 async function runUsageUseCommand(cmd: UsageCommandArgs, authStorage: AuthStorage): Promise<void> {
 	const target = cmd.target ?? "";
@@ -1516,10 +1516,11 @@ async function runUsageUseCommand(cmd: UsageCommandArgs, authStorage: AuthStorag
 	if (Object.keys(next).length === 0) cfgProvidersPreferredAccounts.unset(writable);
 	else cfgProvidersPreferredAccounts.set(writable, next);
 	await writable.flush();
+	if (choice !== "auto") authStorage.sessions.clearProvider?.(provider);
 	process.stdout.write(
 		choice === "auto"
-			? `New ${provider} sessions pick the account with the most headroom again.\n`
-			: `New ${provider} sessions start on ${choice}. Sessions already running keep their account.\n`,
+			? `omp picks the ${provider} account for each session again.\n`
+			: `${provider} uses ${choice} first, and another account only while that one is at its limit.\n`,
 	);
 }
 

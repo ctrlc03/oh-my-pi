@@ -66,10 +66,10 @@
  * quiz covers only what is new. A mode change is written to `<--dir>/stakes-markers.txt`, which `mock-host.ts --stakes-markers <that file>`
  * shows in its transcript as the session's marker.
  *
- * Provider accounts (./mock-accounts) are on unless `--accounts off` (a companion that predates them: no *Use this account* in the limits sheet).
+ * Provider accounts (./mock-accounts) are on unless `--accounts off` (a companion that predates them: no *Use this first* in the limits sheet).
  * The mock computer holds two Claude accounts (`dev@example.test` and a Team workspace, `team@example.test`) and one Codex account; open the limits
  * sheet of a `mock-host.ts` session (Usage, or *Switch model* on the limit bar of `mock-host.ts --limited`) to list them with their windows and make one
- * the default for new sessions. The choice is kept in `<--dir>/collab-companion-accounts.json`, so it survives a reload and a restarted mock.
+ * the one used first. The choice is kept in `<--dir>/collab-companion-accounts.json`, so it survives a reload and a restarted mock.
  *
  * The disk guard (./mock-disk) is on unless `--disk off` (a companion that predates it: no capability, no warning, no Disk space group in
  * Settings → Sessions). The mock computer is short on space (6.3 GB free of 500 GB, limit 40 GB by default) with five canned worktrees of

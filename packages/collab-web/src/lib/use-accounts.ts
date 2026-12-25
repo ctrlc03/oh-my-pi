@@ -9,7 +9,7 @@ export interface AccountsControl {
 	error: string | null;
 	/** The provider whose default is being changed; its buttons wait for the companion. */
 	switching: string | null;
-	/** Make an account the default for new sessions (`identityKey: null`: automatic). */
+	/** Use an account before the provider's others (`identityKey: null`: automatic). */
 	use(choice: AccountChoice): void;
 }
 

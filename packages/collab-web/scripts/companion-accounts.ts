@@ -1,6 +1,6 @@
 /**
  * Provider accounts for the app's limits sheet (`accounts` request): the computer's OAuth accounts and which
- * one new sessions start on. omp owns the account store and the setting that records the choice
+ * one is used first. omp owns the account store and the setting that records the choice
  * (`providers.preferredAccounts`), so the companion asks the `omp` CLI (`omp usage accounts --json`,
  * `omp usage use`) instead of opening the credential database itself: tokens never reach this process, and a
  * broker-backed computer lists the accounts omp sees.
@@ -80,10 +80,10 @@ async function runOmp(ompBin: string, args: string[], timeoutMs: number): Promis
 }
 
 export interface AccountsService {
-	/** The computer's accounts, `preferred` marking the one new sessions start on. */
+	/** The computer's accounts, `preferred` marking the one used first. */
 	list(): Promise<AccountRow[]>;
 	/**
-	 * Make `choice` the default for new sessions (`identityKey: null` for automatic), then list the accounts.
+	 * Use `choice` before the provider's others (`identityKey: null` for automatic), then list the accounts.
 	 *
 	 * @throws Error when the choice is malformed or omp refuses it (no stored account has that key, or omp
 	 * predates `omp usage use`).

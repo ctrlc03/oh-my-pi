@@ -74,9 +74,9 @@ function WindowList({ windows, now }: { windows: readonly WireLimitWindow[]; now
 }
 
 /**
- * A provider with several stored accounts: each with its own windows, the one new sessions start on marked,
- * and *Use this account* to change it. With no default the provider is automatic, which is how omp works
- * unless told otherwise: it ranks the accounts by usage headroom for every new session.
+ * A provider with several stored accounts: each with its own windows, the one omp uses up first marked, and
+ * *Use this first* to change it. With none chosen the provider is automatic, which is how omp works unless
+ * told otherwise: it ranks the accounts by usage for each session.
  */
 function AccountsBlock({
 	section,
@@ -97,8 +97,8 @@ function AccountsBlock({
 			</div>
 			<div className="sh-field-hint">
 				{section.automatic
-					? "Automatic: each new session starts on the account with the most room left."
-					: "New sessions start on the default account. Sessions already running keep theirs."}
+					? "Automatic: omp picks an account for each session by how much is left and how soon it resets."
+					: "Every session uses the chosen account until it reaches its limit, then another one, and returns when it resets."}
 			</div>
 			{section.accounts.map(entry => (
 				<div
@@ -110,7 +110,7 @@ function AccountsBlock({
 						{entry.row.orgName !== undefined && <span className="sh-sheet-faint">{entry.row.orgName}</span>}
 						{entry.row.preferred ? (
 							<span className="sh-limit-tag">
-								<Check size={12} aria-hidden /> Default
+								<Check size={12} aria-hidden /> Used first
 							</span>
 						) : (
 							<button
@@ -119,7 +119,7 @@ function AccountsBlock({
 								disabled={waiting}
 								onClick={() => control.use({ provider: section.provider, identityKey: entry.row.identityKey })}
 							>
-								Use this account
+								Use this first
 							</button>
 						)}
 					</div>

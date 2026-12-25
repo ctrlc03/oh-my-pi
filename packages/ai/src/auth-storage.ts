@@ -189,7 +189,7 @@ export class AuthStorage {
 
 	/**
 	 * Apply new account routing policy (live `auth.accountPolicies` /
-	 * `retry.usageReservePct` change). Throws a configuration error, leaving the
+	 * `retry.usageReservePct` / `providers.preferredAccounts` change). Throws a configuration error, leaving the
 	 * active policy untouched, when a policy is malformed, a selector matches
 	 * several stored OAuth accounts, or two policies claim the same account; a
 	 * policy naming an absent account stays inactive and logs a warning.
@@ -255,7 +255,11 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
 	constructor(store: AuthCredentialStore, options: AuthStorageOptions) {
 		this.#options = options;
 		this.#overrides = new KeyOverrides(options.configValueResolver);
-		this.#policies = new AccountPolicies(options.accountPolicies ?? [], options.defaultReservePct);
+		this.#policies = new AccountPolicies(
+			options.accountPolicies ?? [],
+			options.defaultReservePct,
+			options.preferredAccounts,
+		);
 		this.#modules = this.#compose(store, options.sourceLabel);
 		if (options.onCredentialDisabled) this.#modules.pool.onDisabled(options.onCredentialDisabled);
 		// Lent logins change without any store write; re-read the pool so selection and listeners see them.
@@ -298,7 +302,7 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
 		const pool = this.#modules.pool;
 		const stored = new Map<string, AuthCredential[]>();
 		for (const provider of pool.providers()) stored.set(provider, pool.credentials(provider));
-		this.#policies.replace(config.accountPolicies, config.defaultReservePct, stored);
+		this.#policies.replace(config.accountPolicies, config.defaultReservePct, stored, config.preferredAccounts);
 	}
 
 	async replaceStore(store: AuthCredentialStore, options: { sourceLabel?: string } = {}): Promise<void> {

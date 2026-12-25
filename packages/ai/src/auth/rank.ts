@@ -29,6 +29,10 @@ export type UsageCandidate<T extends AuthCredential> = {
 	accountPriority?: number;
 	/** Present after policy-aware ranking: unblocked and measured at or above its `reclaimAbovePct`. */
 	reclaimReady?: boolean;
+	/** The account the user chose to use up first (`AccountPolicies.isPreferred`). */
+	preferred?: boolean;
+	/** Present after ranking: share of the request's tightest window left, when measured. */
+	remainingFraction?: number;
 	/**
 	 * Whether this credential offers the request's service tier: `false` when
 	 * discovery, its usage report, or a recent refusal says it does not. Absent
@@ -115,6 +119,9 @@ function compareUsageRankedCandidatePriority(
 	// Paid overage (Codex credits) never renews, so an account serving past its
 	// allowance yields to any sibling whose renewable allowance is left (#13889).
 	if (left.allowanceSpent !== right.allowanceSpent) return left.allowanceSpent ? 1 : -1;
+	// The account the user chose is used up before the others: neither the reserve nor the
+	// hot-window guard below may spare it.
+	if (left.preferred !== right.preferred) return left.preferred ? -1 : 1;
 	if (left.inReserve !== right.inReserve) return left.inReserve ? 1 : -1;
 	// Neither is confirmed to offer the tier: one that may precedes one known not to.
 	if (left.serviceTierOffered !== right.serviceTierOffered) return left.serviceTierOffered === false ? 1 : -1;
@@ -159,7 +166,7 @@ function compareUsageRankedCandidates(
 	return priority !== 0 ? priority : left.orderPos - right.orderPos;
 }
 
-/** Sort ranked candidates by blocks, plan, service tier, spent allowance, reserve, boost, hot window, usage and drain. */
+/** Sort ranked candidates by blocks, plan, service tier, spent allowance, the user's choice, reserve, boost, hot window, usage and drain. */
 export function orderUsageRankedCandidates<T extends AuthCredential>(
 	candidates: UsageRankedCandidate<T>[],
 	planGated: boolean,
@@ -174,6 +181,8 @@ export function orderUsageRankedCandidates<T extends AuthCredential>(
 		allowanceSpent: candidate.allowanceSpent,
 		accountPriority: candidate.accountPriority,
 		reclaimReady: candidate.reclaimReady,
+		preferred: candidate.preferred,
+		remainingFraction: candidate.remainingFraction,
 		serviceTierOffered: candidate.serviceTierOffered,
 	}));
 }

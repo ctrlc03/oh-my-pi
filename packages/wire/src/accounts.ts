@@ -1,9 +1,9 @@
 /**
- * Provider accounts on a computer, and which one new sessions start on. A computer can hold several OAuth
- * accounts of one provider (two Claude subscriptions, say); omp normally ranks them by usage headroom for every
- * new session ("automatic"). Naming an account here pins new sessions to it (`omp usage use`, which writes
- * `providers.preferredAccounts` in omp's global config); naming none returns the provider to automatic. Sessions
- * already running keep the account they are on, because a provider's prompt cache is scoped to the account.
+ * Provider accounts on a computer, and which one omp uses first. A computer can hold several OAuth accounts
+ * of one provider (two Claude subscriptions, say); omp normally ranks them by usage for each session
+ * ("automatic"). Naming an account here makes every session, running ones too, use it until it reaches its
+ * limit and return to it once it resets (`omp usage use`, which writes `providers.preferredAccounts` in omp's
+ * global config); naming none returns the provider to automatic.
  *
  * Shared by the companion (which reads and writes omp's account store through the `omp` CLI) and the web app
  * (which shows the accounts beside the usage limits). A companion advertises `canAccounts` when it answers
@@ -21,17 +21,17 @@ export interface AccountRow {
 	/** The login email and the provider's account id: what a usage window labels the account by, so a window can be matched to its account. */
 	email?: string;
 	accountId?: string;
-	/** New sessions start on this account; false for every account of a provider that is automatic. */
+	/** omp uses this account before the provider's others; false for every account of a provider that is automatic. */
 	preferred: boolean;
 }
 
-/** Which account new sessions of `provider` start on; `identityKey: null` returns the provider to automatic. */
+/** Which account of `provider` omp uses first; `identityKey: null` returns the provider to automatic. */
 export interface AccountChoice {
 	provider: string;
 	identityKey: string | null;
 }
 
-/** `accounts`: list the computer's accounts, or make `use` the default first (the reply lists them as they are then). */
+/** `accounts`: list the computer's accounts, or make `use` the one used first (the reply lists them as they are then). */
 export type AccountsRequest = { t: "accounts"; reqId: number; use?: AccountChoice };
 
 export type AccountsReply = { t: "accounts"; reqId: number; accounts: AccountRow[] };
